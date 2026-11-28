@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ExternalLink, Film, MessageSquare, Shield, Volume2, X } from "lucide-react";
+import { ExternalLink, Film, Images, MessageSquare, Shield, Volume2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ChatPanel } from "./chat-panel";
 import { CalendarAgendaPanel } from "./calendar-agenda-panel";
@@ -10,18 +10,25 @@ import { EmailProposalsPanel } from "./email-proposals-panel";
 import { ItemsPanel } from "./items-panel";
 import { OpportunityProposalsPanel } from "./opportunity-proposals-panel";
 
-export function HomeDashboard() {
+export function HomeDashboard({ weddingGalleryUrl = "" }: { weddingGalleryUrl?: string }) {
   const [chatOpen, setChatOpen] = useState(false);
+  const [galleryUrl, setGalleryUrl] = useState(weddingGalleryUrl);
   const [homeReelUrl, setHomeReelUrl] = useState("https://ryan-lenovo-desktop.taile89fa5.ts.net:8443/");
 
   const [homeNoiseUrl, setHomeNoiseUrl] = useState("https://ryan-lenovo-desktop.taile89fa5.ts.net:8444/");
 
   useEffect(() => {
+    if (!weddingGalleryUrl && window.location.hostname.endsWith(".ts.net")) {
+      const url = new URL(window.location.origin);
+      url.protocol = "https:";
+      url.port = "8445";
+      setGalleryUrl(url.origin + "/");
+    }
     if (["192.168.1.219", "ryan-lenovo-desktop", "ryan-lenovo-desktop.local"].includes(window.location.hostname.toLowerCase())) {
       setHomeReelUrl("http://192.168.1.219:3210/");
       setHomeNoiseUrl("http://192.168.1.219:3220/");
     }
-  }, []);
+  }, [weddingGalleryUrl]);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -86,6 +93,18 @@ export function HomeDashboard() {
                 Home Noise
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
+              {galleryUrl && <a
+                href={galleryUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Wedding Photos (opens in a new tab)"
+                title="Browse wedding photos by person and collection"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
+              >
+                <Images className="h-4 w-4" aria-hidden="true" />
+                Wedding Photos
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>}
               <a
                 href="http://192.168.1.238/admin/"
                 target="_blank"

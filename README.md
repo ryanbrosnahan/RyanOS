@@ -108,6 +108,13 @@ context.*
 
 ## Architecture and Status
 
+The home dashboard also links to independently hosted companion apps. Wedding
+Photos follows the Home Reel and Home Noise pattern, with its own private
+service and no added RyanOS database tables. Set `RYANOS_WEDDING_GALLERY_URL`
+to its HTTPS Tailscale URL, or open RyanOS through Tailscale to derive the same
+hostname on port 8445. The gallery imports reviewed digiKam XMP tags and keeps
+photo storage on the home server; it is maintained in its own repository.
+
 RyanOS has a working web dashboard, Fastify API, PostgreSQL/Drizzle persistence,
 Graphile Worker jobs, and a native Android companion. The TypeScript workspace
 shares typed tools and domain logic across the assistant and application.
