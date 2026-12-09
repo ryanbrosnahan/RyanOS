@@ -6,7 +6,7 @@ x-app-service: &app-service
     context: .
     dockerfile: docker/app.Dockerfile
     args:
-      NODE_VERSION: 20.20.0-slim
+      NODE_VERSION: 24.24.0-bookworm-slim
       PNPM_VERSION: 10.11.0
       GOGCLI_VERSION: ${GOGCLI_VERSION:-v0.15.0}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}

@@ -229,7 +229,7 @@ back to direct host development, stop the services and run:
 pnpm install --force
 ```
 
-For direct host development, use Node `20.20.0` from `.node-version`, then run:
+For direct host development, use Node `24.24.0` from `.node-version`, then run:
 
 ```bash
 pnpm install
