@@ -35,7 +35,7 @@ ARG WHISPER_MODEL_SHA1=137c40403d78fd54d454da0f9bd998f78703390c
 
 RUN set -eux; \
   apt-get update; \
-  apt-get install -y --no-install-recommends cmake g++ make; \
+  apt-get install -y --no-install-recommends cmake g++ git make; \
   curl -fsSL "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v${WHISPER_VERSION}" -o /tmp/whisper.tar.gz; \
   echo "${WHISPER_SHA256}  /tmp/whisper.tar.gz" | sha256sum -c -; \
   mkdir -p /tmp/whisper /opt/whisper; \
