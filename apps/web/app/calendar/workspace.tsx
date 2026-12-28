@@ -283,7 +283,7 @@ export function CalendarWorkspace() {
   const selectedDayAgenda = agendaForDate(selectedDate);
 
   return (
-    <section className="mx-auto max-w-screen-2xl space-y-6 px-5 py-6 sm:px-8 lg:px-10">
+    <section className="space-y-6">
       <div className="flex flex-col gap-3 border-b border-stone-300 pb-5 md:flex-row md:items-center md:justify-between">
         <div className="flex items-center gap-2">
           <button type="button" onClick={() => setSelectedDate(addDays(selectedDate, -7))} className="icon-button" aria-label="Previous week">
@@ -680,7 +680,7 @@ function RuleDialog(props: {
 
 function Dialog(props: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/35 p-4" role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
       <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-md border border-stone-300 bg-white p-5 shadow-xl">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-stone-950">{props.title}</h2>

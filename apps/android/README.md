@@ -190,3 +190,59 @@ The widget supports compact and larger layouts. Larger layouts show more items a
 - Android Studio cannot sync: install a current Android Studio with AGP 9.2 support, SDK platform 37, and JDK 17.
 - `adb` cannot see the phone: re-enable USB debugging, accept the phone prompt, or run `adb devices` and check the device is listed as `device`.
 - Tailscale URL works in browser but not the app: if the web service proxies API under `/api`, enter the base URL with `/api` at the end.
+
+## Android refresh (0.2.0)
+
+The primary navigation is Today, Tasks, Calendar, Inbox, and More. More contains
+Shopping, Words, Chat, Settings, Quick Links, and per-instance task-widget views.
+Quick Links are stored on the device; add the actual Home Reel HTTPS address in
+Manage links. Links open through Android without forwarding the RyanOS cookie.
+
+Calendar supports day navigation, event creation in writable calendars, editing
+and removing draft blocks, and scheduling-rule/availability editing. Task details
+include adherence summaries and PDF export through Android's document picker.
+Failed task/day and shopping completion requests use the existing WorkManager
+retry queues. Other mutations still require an active connection.
+
+Task widget instances can show all cached tasks, starred tasks, routines, an area,
+or a project. Today and Agenda widgets are also available in the launcher widget
+picker. Their summaries open the corresponding app screen.
+
+## Android refresh completion (0.3.0)
+
+- Task, shopping, word, and chat capture persists before sending. Today and More
+  show the outbox, pending items, and captures needing review. A network failure
+  before connection retries automatically; an ambiguous interrupted write requires
+  review before retrying to prevent duplicates. Captures are bound to the server
+  and authenticated account and pause when signed out or using another account.
+- Task details edit title, priority, due date, and existing area/project assignment.
+  Task lists include area/project filters, text search, and Upcoming alongside
+  All, Focus, Due, and Done today.
+- Task, shopping, and vocabulary widget titles open the exact record. Task links
+  fetch details even if the item is outside the loaded task page. Today and Agenda
+  widgets have individually linked rows and adapt the visible row count to height.
+- Submitted captures survive process restarts. Unsubmitted form drafts are not an
+  outbox entry. Sign in once before using offline capture.
+
+### Validation
+
+Build and static checks:
+
+```sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+The device instrumentation creates uniquely named QA captures, verifies delivery,
+checks task edits, record navigation, and recurring-task report/PDF retrieval.
+It deletes the temporary task, archives the word, and marks the shopping item
+checked. It requires an authenticated test device with at least one recurring task.
+
+```sh
+./gradlew :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w com.ryanos.android.test/com.ryanos.android.RefreshInstrumentation
+```
+
+For the persistence test, disable the device network and run with `-e phase offline`,
+force-stop the app, restore connectivity, then run the normal instrumentation.
+The normal phase verifies and cleans up the persisted test capture.

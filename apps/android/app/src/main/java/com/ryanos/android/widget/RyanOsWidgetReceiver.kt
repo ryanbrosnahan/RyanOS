@@ -53,6 +53,10 @@ class RyanOsWidgetReceiver : AppWidgetProvider() {
 
       RyanOsWidgetActions.ACTION_ROW -> {
         when (widgetAction) {
+          "open_item" -> context.startActivity(Intent(context, com.ryanos.android.MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(com.ryanos.android.MainActivity.EXTRA_INITIAL_SCREEN, "tasks")
+            .putExtra(com.ryanos.android.MainActivity.EXTRA_ITEM_ID, intent.getStringExtra(RyanOsWidgetActions.EXTRA_ITEM_ID)))
           RyanOsWidgetActions.ACTION_TOGGLE_DAYS -> handleToggleDays(context, intent)
           RyanOsWidgetActions.ACTION_TOGGLE_DETAILS -> handleToggleDetails(context, intent)
           RyanOsWidgetActions.ACTION_TOGGLE_ITEM -> handleToggleItem(context, intent)

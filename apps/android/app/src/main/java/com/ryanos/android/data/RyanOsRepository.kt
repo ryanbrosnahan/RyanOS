@@ -191,6 +191,14 @@ class RyanOsRepository private constructor(context: Context) {
       )
     }
 
+  suspend fun resolveAccountIdentity() = withContext(Dispatchers.IO) {
+    val settings = settingsFlow.first()
+    if (settings.hasSession && settings.userId == "local-owner") runCatching {
+      val userId = RyanOsApi.authenticatedUserId(settings)
+      dataStore.edit { it[USER_ID] = userId }
+    }
+  }
+
   suspend fun saveSettings(settings: RyanOsSettings) {
     dataStore.edit { preferences ->
       preferences[API_BASE_URL] = normalizeApiBaseUrl(settings.apiBaseUrl)
@@ -218,7 +226,8 @@ class RyanOsRepository private constructor(context: Context) {
       email = email.trim(),
       password = password
     )
-    val next = current.copy(apiBaseUrl = baseUrl, sessionCookie = cookie)
+    val authenticated = current.copy(apiBaseUrl = baseUrl, sessionCookie = cookie)
+    val next = authenticated.copy(userId = RyanOsApi.authenticatedUserId(authenticated))
     saveSettings(next)
     next
   }
@@ -534,7 +543,7 @@ class RyanOsRepository private constructor(context: Context) {
     }
   }
 
-  suspend fun refreshCalendar(): CalendarSnapshot = withContext(Dispatchers.IO) {
+  suspend fun refreshCalendar(date: String? = null): CalendarSnapshot = withContext(Dispatchers.IO) {
     val settings = settingsFlow.first()
     if (!settings.isConfigured) {
       return@withContext CalendarSnapshot(
@@ -544,45 +553,45 @@ class RyanOsRepository private constructor(context: Context) {
       )
     }
     runCatching {
-      RyanOsApi.fetchCalendarSnapshot(settings)
+      RyanOsApi.fetchCalendarSnapshot(settings, date ?: RyanOsApi.todayDateKey(settings.timezone))
     }.getOrElse { error ->
       CalendarSnapshot(
         configured = true,
         readOnly = true,
-        date = RyanOsApi.todayDateKey(settings.timezone),
+        date = date ?: RyanOsApi.todayDateKey(settings.timezone),
         lastSyncedAt = Instant.now().toString(),
         error = error.userFacingMessage()
       )
     }
   }
 
-  suspend fun generateCalendarPlan(): CalendarSnapshot = withContext(Dispatchers.IO) {
+  suspend fun generateCalendarPlan(date: String? = null): CalendarSnapshot = withContext(Dispatchers.IO) {
     val settings = settingsFlow.first()
-    if (!settings.isConfigured) return@withContext refreshCalendar()
+    if (!settings.isConfigured) return@withContext refreshCalendar(date)
     runCatching {
-      RyanOsApi.generateCalendarPlan(settings)
-      refreshCalendar()
+      RyanOsApi.generateCalendarPlan(settings, date ?: RyanOsApi.todayDateKey(settings.timezone))
+      refreshCalendar(date)
     }.getOrElse { error ->
       CalendarSnapshot(
         configured = true,
         readOnly = true,
-        date = RyanOsApi.todayDateKey(settings.timezone),
+        date = date ?: RyanOsApi.todayDateKey(settings.timezone),
         error = error.userFacingMessage()
       )
     }
   }
 
-  suspend fun publishCalendarPlan(planId: String): CalendarSnapshot = withContext(Dispatchers.IO) {
+  suspend fun publishCalendarPlan(planId: String, date: String? = null): CalendarSnapshot = withContext(Dispatchers.IO) {
     val settings = settingsFlow.first()
-    if (!settings.isConfigured) return@withContext refreshCalendar()
+    if (!settings.isConfigured) return@withContext refreshCalendar(date)
     runCatching {
       RyanOsApi.publishCalendarPlan(settings, planId)
-      refreshCalendar()
+      refreshCalendar(date)
     }.getOrElse { error ->
       CalendarSnapshot(
         configured = true,
         readOnly = true,
-        date = RyanOsApi.todayDateKey(settings.timezone),
+        date = date ?: RyanOsApi.todayDateKey(settings.timezone),
         error = error.userFacingMessage()
       )
     }
@@ -991,6 +1000,9 @@ class RyanOsRepository private constructor(context: Context) {
         )
         true
       }.getOrElse { error ->
+        com.ryanos.android.widget.WidgetSyncScheduler.enqueueToggle(
+          appContext, item.id, completed, actionDate, allowEarly, false
+        )
         dataStore.edit { preferences ->
           preferences[DAILY_PLAN_LAST_ERROR] = error.userFacingMessage()
         }

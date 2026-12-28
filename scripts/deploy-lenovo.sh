@@ -90,6 +90,12 @@ ssh "${SSH_OPTS[@]}" "$REMOTE" "set -euo pipefail
 "
 
 if [[ -z "$RESUME_SHA" ]]; then
+  # Optional disk-space preflight before creating another local Docker image.
+  # Set RYANOS_DEPLOY_SPACE_PREFLIGHT to an executable that exits non-zero when
+  # there is not enough space; it is called with "docker-space preflight".
+  if [[ -n "${RYANOS_DEPLOY_SPACE_PREFLIGHT:-}" ]]; then
+    "$RYANOS_DEPLOY_SPACE_PREFLIGHT" docker-space preflight
+  fi
   pnpm test
   pnpm typecheck
   BETTER_AUTH_URL="${BETTER_AUTH_URL:-https://ryanos.localhost.invalid}" \

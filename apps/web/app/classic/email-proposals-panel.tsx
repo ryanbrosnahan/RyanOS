@@ -10,7 +10,7 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { apiFetch, apiPath } from "./api-client";
+import { apiFetch, apiPath } from "../api-client";
 
 type EmailProposal = {
   id: string;

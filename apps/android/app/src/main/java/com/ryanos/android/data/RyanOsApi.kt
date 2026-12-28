@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -1326,6 +1327,16 @@ object RyanOsApi {
         .filterNot { it.status == "removed" }
       val unscheduledArray = planRoot.optJSONArray("unscheduledItems")
       CalendarSnapshot(
+        writableCalendars = buildList {
+          val accounts = statusRoot.optJSONArray("accounts")
+          if (accounts != null) for (i in 0 until accounts.length()) {
+            val calendars = accounts.getJSONObject(i).optJSONArray("calendars") ?: continue
+            for (j in 0 until calendars.length()) {
+              val calendar = calendars.getJSONObject(j)
+              if (calendar.optBoolean("writeEnabled")) add(CalendarChoice(calendar.getString("id"), calendar.optString("summary", calendar.optString("name", "Calendar"))))
+            }
+          }
+        },
         configured = configured,
         enabled = enabled,
         readOnly = error != null,
@@ -1900,6 +1911,112 @@ object RyanOsApi {
     )
   }
 
+  fun sendCaptureOnce(settings: RyanOsSettings, kind: String, payload: JSONObject, id: String) {
+    val capture = captureRequest(settings.timezone, kind, payload, id)
+    requestOnce("POST", URL(settings.normalizedBaseUrl + capture.first), capture.second, settings.sessionCookie, if (kind == "chat") 90000 else 12000)
+  }
+
+  internal fun captureRequest(timezone: String, kind: String, payload: JSONObject, id: String): Pair<String, JSONObject> {
+    val body = JSONObject(payload.toString()).put("timezone", timezone)
+    val path = when (kind) {
+      "task" -> "/v1/mobile/items"
+      "shopping" -> "/v1/mobile/shopping/items"
+      "word" -> "/v1/mobile/vocabulary/entries"
+      "chat" -> { body.put("id", id).put("provider", "web").put("chatId", "dashboard"); "/v1/messages" }
+      else -> throw IllegalArgumentException("Unknown capture type")
+    }
+    return path to body
+  }
+
+  fun archiveVocabulary(settings: RyanOsSettings, id: String) {
+    request(settings, "PATCH", "${settings.normalizedBaseUrl}/v1/vocabulary/entries/${id.urlEncode()}", JSONObject().put("deleted", true))
+  }
+
+  fun authenticatedUserId(settings: RyanOsSettings): String = JSONObject(request(settings, "GET", "${settings.normalizedBaseUrl}/v1/me")).getJSONObject("user").getString("id")
+
+  /** Reminders from [since] on. An open one that has just come due is still listed. */
+  fun fetchReminders(settings: RyanOsSettings, since: Instant): List<PhoneReminder> {
+    val query = mapOf("timezone" to settings.timezone, "since" to since.truncatedTo(ChronoUnit.SECONDS).toString()).toQueryString()
+    return parseReminders(request(settings, "GET", "${settings.normalizedBaseUrl}/v1/mobile/reminders?$query"))
+  }
+
+  internal fun parseReminders(rawJson: String): List<PhoneReminder> {
+    val array = JSONObject(rawJson).getJSONArray("reminders")
+    return (0 until array.length()).map { index ->
+      val value = array.getJSONObject(index)
+      PhoneReminder(
+        key = value.getString("key"),
+        itemId = value.getString("itemId"),
+        title = value.getString("title"),
+        date = value.getString("date"),
+        at = value.getString("at")
+      )
+    }
+  }
+
+  fun createTag(settings: RyanOsSettings, itemId: String): PhoneTag {
+    val tag = JSONObject(request(settings, "POST", "${settings.normalizedBaseUrl}/v1/items/${itemId.urlEncode()}/tags", JSONObject())).getJSONObject("tag")
+    return PhoneTag(id = tag.getString("id"), token = tag.getString("token"))
+  }
+
+  fun deleteTag(settings: RyanOsSettings, tagId: String) {
+    request(settings, "DELETE", "${settings.normalizedBaseUrl}/v1/tags/${tagId.urlEncode()}")
+  }
+
+  fun tapTag(settings: RyanOsSettings, token: String, allowEarly: Boolean): TagTap = parseTagTap(
+    request(settings, "POST", "${settings.normalizedBaseUrl}/v1/tags/${token.urlEncode()}/tap", JSONObject()
+      .put("timezone", settings.timezone).put("allowEarly", allowEarly))
+  )
+
+  internal fun parseTagTap(rawJson: String): TagTap {
+    val value = JSONObject(rawJson)
+    return TagTap(
+      status = value.getString("status"),
+      itemId = value.getString("itemId"),
+      title = value.getString("title"),
+      date = value.getString("date")
+    )
+  }
+
+  fun taskCommand(settings: RyanOsSettings, command: String, input: JSONObject) {
+    require(command in listOf("item.update", "item.classify"))
+    val result = JSONObject(request(settings, "POST", "${settings.normalizedBaseUrl}/v1/tools/$command/invoke", JSONObject().put("input", input)))
+    require(result.optString("status") == "applied") { result.optString("messageForUser", "Task update failed") }
+  }
+
+  fun calendarRules(settings: RyanOsSettings): String = request(settings, "GET", "${settings.normalizedBaseUrl}/v1/calendar/rules")
+  fun saveCalendarRule(settings: RyanOsSettings, id: String?, rule: JSONObject): String = request(settings,
+    if (id == null) "POST" else "PUT", "${settings.normalizedBaseUrl}/v1/calendar/rules${id?.let { "/${it.urlEncode()}" }.orEmpty()}", rule)
+  fun deleteCalendarRule(settings: RyanOsSettings, id: String): String = request(settings, "DELETE", "${settings.normalizedBaseUrl}/v1/calendar/rules/${id.urlEncode()}")
+
+  fun saveCalendarEvent(settings: RyanOsSettings, calendarId: String, title: String, start: String, end: String) {
+    request(settings, "POST", "${settings.normalizedBaseUrl}/v1/calendar/events", JSONObject()
+      .put("googleCalendarId", calendarId).put("title", title).put("startAt", start).put("endAt", end).put("timezone", settings.timezone))
+  }
+
+  fun saveCalendarBlock(settings: RyanOsSettings, planId: String, blockId: String, patch: JSONObject) {
+    request(settings, "PATCH", "${settings.normalizedBaseUrl}/v1/calendar/plans/${planId.urlEncode()}/blocks/${blockId.urlEncode()}", patch)
+  }
+
+  fun downloadAdherence(settings: RyanOsSettings, itemId: String): ByteArray {
+    val url = URL("${settings.normalizedBaseUrl}/v1/items/${itemId.urlEncode()}/adherence?${mapOf("timezone" to settings.timezone, "format" to "pdf").toQueryString()}")
+    val connection = (url.openConnection() as HttpURLConnection).apply {
+      instanceFollowRedirects = false
+      connectTimeout = 8000
+      readTimeout = 20000
+      setRequestProperty("Cookie", settings.sessionCookie)
+      setRequestProperty("Accept", "application/pdf")
+    }
+    try {
+      if (connection.responseCode != 200) throw IOException("Report download failed (${connection.responseCode})")
+      return connection.inputStream.use { it.readBytes() }
+    } finally { connection.disconnect() }
+  }
+
+  fun fetchAdherence(settings: RyanOsSettings, itemId: String): String = request(
+    settings, "GET", "${settings.normalizedBaseUrl}/v1/items/${itemId.urlEncode()}/adherence?${mapOf("timezone" to settings.timezone).toQueryString()}"
+  )
+
   private fun request(settings: RyanOsSettings, method: String, url: String, body: JSONObject? = null): String =
     request(method = method, url = url, body = body, sessionCookie = settings.sessionCookie)
 
@@ -1928,11 +2045,11 @@ object RyanOsApi {
     throw (lastError ?: IOException("RyanOS sync failed.")).toUserFacingNetworkError(parsedUrl)
   }
 
-  private fun requestOnce(method: String, url: URL, body: JSONObject? = null, sessionCookie: String = ""): ApiResponse {
+  private fun requestOnce(method: String, url: URL, body: JSONObject? = null, sessionCookie: String = "", readTimeoutMs: Int = 12000): ApiResponse {
     val connection = (url.openConnection() as HttpURLConnection).apply {
       requestMethod = method
       connectTimeout = 8_000
-      readTimeout = 12_000
+      readTimeout = readTimeoutMs
       setRequestProperty("Accept", "application/json")
       if (sessionCookie.isNotBlank()) {
         setRequestProperty("Cookie", sessionCookie)

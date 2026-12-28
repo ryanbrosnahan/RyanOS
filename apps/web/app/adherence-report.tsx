@@ -21,12 +21,15 @@ export function TaskAdherenceReport({
   itemId,
   timezone,
   refreshKey,
+  onClose,
 }: {
   itemId: string;
   timezone: string;
   refreshKey?: unknown;
+  /** Set when a menu opened the report: it starts open and has no button of its own. */
+  onClose?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(onClose !== undefined);
   const [data, setData] = useState<{
     title: string;
     report: AdherenceReport;
@@ -107,7 +110,7 @@ export function TaskAdherenceReport({
   const max = Math.max(1, ...visibleMonths.map((month) => month.completed));
   return (
     <div className="mt-2">
-      <button
+      {onClose ? null : <button
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
@@ -115,7 +118,7 @@ export function TaskAdherenceReport({
       >
         <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
         {open ? "Hide adherence report" : "Adherence report"}
-      </button>
+      </button>}
       {open ? (
         <section
           aria-label="Task adherence report"
@@ -137,7 +140,7 @@ export function TaskAdherenceReport({
               </button>
               <button
                 type="button"
-                onClick={() => setOpen(false)}
+                onClick={onClose ?? (() => setOpen(false))}
                 aria-label="Close adherence report"
                 className="rounded p-1 text-stone-500 hover:bg-stone-100"
               >

@@ -23,10 +23,10 @@ describe.skipIf(!connection)('Shared PostgreSQL and Graphile Worker integration'
   });
   afterAll(async()=>{await db?.pool.end();});
   it('atomically deduplicates concurrent submissions per user and enqueues once',async()=>{
-    const rows=await Promise.all(Array.from({length:8},()=>repo!.save(alice,'DfyuklPvzI5','https://www.instagram.com/p/DfyuklPvzI5/')));
+    const rows=await Promise.all(Array.from({length:8},()=>repo!.save(alice,'AbCdEfGh123','https://www.instagram.com/p/AbCdEfGh123/')));
     expect(new Set(rows.map(r=>r.id)).size).toBe(1);
     const jobs=await db!.pool.query('select count(*)::int as n from graphile_worker.jobs');expect(jobs.rows[0].n).toBe(1);
-    const other=await repo!.save(bob,'DfyuklPvzI5','https://www.instagram.com/p/DfyuklPvzI5/');expect(other.id).not.toBe(rows[0]!.id);
+    const other=await repo!.save(bob,'AbCdEfGh123','https://www.instagram.com/p/AbCdEfGh123/');expect(other.id).not.toBe(rows[0]!.id);
     expect(await repo!.get(bob,rows[0]!.id)).toBeUndefined();expect(await repo!.update(bob,rows[0]!.id,{notes:'bad'},'saved')).toBeUndefined();
   });
   it('persists retry state and stops after three attempts',async()=>{

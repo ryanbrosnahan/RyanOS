@@ -1,4 +1,4 @@
-ARG NODE_VERSION=20.20.0-slim
+ARG NODE_VERSION=24.24.0-bookworm-slim
 FROM node:${NODE_VERSION} AS base
 
 ARG PNPM_VERSION=10.11.0
@@ -23,6 +23,28 @@ RUN set -eux; \
   rm -rf /tmp/gogcli /tmp/gogcli.tar.gz
 
 WORKDIR /app
+
+# Speech to text that runs on this server. Recordings are never sent anywhere else.
+FROM base AS speech
+
+ARG WHISPER_VERSION=1.7.5
+ARG WHISPER_SHA256=2fda42b57b7b8427d724551bd041616d85401fb9382e42b0349132a28920a34f
+ARG WHISPER_MODEL=base.en
+# Published in models/README.md of the release above.
+ARG WHISPER_MODEL_SHA1=137c40403d78fd54d454da0f9bd998f78703390c
+
+RUN set -eux; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends cmake g++ make; \
+  curl -fsSL "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v${WHISPER_VERSION}" -o /tmp/whisper.tar.gz; \
+  echo "${WHISPER_SHA256}  /tmp/whisper.tar.gz" | sha256sum -c -; \
+  mkdir -p /tmp/whisper /opt/whisper; \
+  tar -xzf /tmp/whisper.tar.gz --strip-components=1 -C /tmp/whisper; \
+  cmake -S /tmp/whisper -B /tmp/whisper/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DWHISPER_BUILD_TESTS=OFF; \
+  cmake --build /tmp/whisper/build --target whisper-cli -j "$(nproc)"; \
+  install -m 0755 /tmp/whisper/build/bin/whisper-cli /opt/whisper/whisper-cli; \
+  curl -fsSL "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${WHISPER_MODEL}.bin" -o /opt/whisper/model.bin; \
+  echo "${WHISPER_MODEL_SHA1}  /opt/whisper/model.bin" | sha1sum -c -
 
 FROM base AS build
 
@@ -53,6 +75,7 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
 COPY --from=build /app /app
+COPY --from=speech /opt/whisper /opt/whisper
 
 EXPOSE 3000 4000
 

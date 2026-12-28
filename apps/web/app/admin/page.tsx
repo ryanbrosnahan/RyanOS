@@ -4,9 +4,8 @@ import {
   Database,
   ShieldCheck
 } from "lucide-react";
-import Link from "next/link";
 import { AttentionDebugPanel } from "../admin-diagnostics";
-import { AuthGate } from "../auth-gate";
+import { PageHeader } from "../ui";
 import { AdminOperationsPanel } from "./integrations-panel";
 
 const systemStatus = [
@@ -16,28 +15,9 @@ const systemStatus = [
 
 export default function AdminPage() {
   return (
-    <AuthGate>
-      <main className="min-h-screen">
-        <section className="border-b border-stone-300 bg-stone-100">
-          <div className="mx-auto flex max-w-7xl flex-col gap-5 px-5 py-6 sm:px-8 lg:px-10">
-            <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-              <div>
-                <p className="text-sm font-medium text-sky-700">RyanOS</p>
-                <h1 className="mt-1 text-3xl font-semibold tracking-normal text-stone-950">
-                  Admin
-                </h1>
-              </div>
-              <Link
-                href="/"
-                className="inline-flex h-9 items-center justify-center rounded-md border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 hover:bg-stone-50"
-              >
-                Dashboard
-              </Link>
-            </div>
-          </div>
-        </section>
-
-        <section className="mx-auto max-w-7xl space-y-6 px-5 py-6 sm:px-8 lg:px-10">
+    <>
+      <PageHeader title="Connections and system status" />
+      <div className="space-y-6">
           <AdminOperationsPanel />
 
           <div className="grid gap-6 lg:grid-cols-[0.8fr_1.2fr]">
@@ -97,8 +77,7 @@ export default function AdminPage() {
               <AttentionDebugPanel />
             </div>
           </div>
-        </section>
-      </main>
-    </AuthGate>
+      </div>
+    </>
   );
 }

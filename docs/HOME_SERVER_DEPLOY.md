@@ -14,7 +14,7 @@ The local SSH alias should use the dedicated Lenovo key:
 
 ```sshconfig
 Host lenovo
-  HostName 100.113.198.1
+  HostName your-server.example.ts.net
   User ryan
   IdentityFile ~/.ssh/ryan_lenovo_desktop
   IdentitiesOnly yes
@@ -167,7 +167,7 @@ endpoint:
   "automationId": "court-nox-rfp-search",
   "projectSlug": "court-nox",
   "runAt": "2026-06-24T14:03:58Z",
-  "reportPath": "/Users/ryan/Projects/active/NoxJury/docs/rfp-auto-search.md",
+  "reportPath": "/path/to/project/docs/rfp-auto-search.md",
   "candidates": [
     {
       "title": "James City County Commonwealth Attorney Case Management Software",
@@ -190,7 +190,7 @@ fallbacks, but it requires paths visible inside the worker runtime and an
 explicit ingest token:
 
 ```bash
-RYANOS_CODEX_AUTOMATION_REPORT_SOURCES='["/Users/ryan/Projects/active/NoxJury/docs/rfp-auto-search.ryanos.json","/Users/ryan/Projects/active/filemytro/docs/rfp-auto-search.ryanos.json"]'
+RYANOS_CODEX_AUTOMATION_REPORT_SOURCES='["/path/to/project-a/docs/rfp-auto-search.ryanos.json","/path/to/project-b/docs/rfp-auto-search.ryanos.json"]'
 RYANOS_CODEX_AUTOMATION_INGEST_TOKEN='<Admin-generated Codex automation ingest token>'
 CODEX_AUTOMATION_REPORT_INGEST_INTERVAL_MINUTES=60
 ```
@@ -312,3 +312,34 @@ are skipped, and an unavailable Mac Docker engine does not invalidate a healthy
 Lenovo deployment. Cleanup targets only RyanOS image tags; it never prunes
 volumes, databases, build cache, or images from other projects. If a health
 check fails, the script leaves all images available for recovery.
+
+## Nightly backups
+
+`scripts/ryanos-backup.sh` dumps the database, restores the dump into a
+throwaway container with no network, compares the row count of every table with
+the source, and keeps the dump only if they match. It never writes to the live
+database. It keeps 14 daily, 8 weekly and 12 monthly backups and only ever
+removes files it made itself. A failed run leaves earlier backups alone, and
+**Your data** in the web app shows when that happens.
+
+Set it up once on the server, as the user who runs Docker:
+
+```bash
+mkdir -p ~/.config/ryanos ~/.config/systemd/user
+cat > ~/.config/ryanos/backup.env <<'ENV'
+RYANOS_BACKUP_DIR=<a directory on a different disk from the database>
+RYANOS_BACKUP_STATUS_DIR=/opt/ryanos/backup-status
+ENV
+cp ops/systemd/ryanos-backup.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user start ryanos-backup.service   # one run now
+systemctl --user enable --now ryanos-backup.timer
+```
+
+The dumps hold personal data and encrypted secrets. They are useless without
+`secrets/master-key`, so keep a copy of that key somewhere other than the
+backup disk. These backups stay on the same machine; they do not protect
+against losing it.
+
+`scripts/test-ryanos-backup.sh` tests the script against a disposable local
+PostgreSQL.

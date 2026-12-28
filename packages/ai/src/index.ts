@@ -96,8 +96,16 @@ export type PublicToolDefinition = {
   inputSchema?: unknown;
 };
 
+export type ToolListener = (name: string, result: ToolResult) => Promise<void>;
+
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition<unknown>>();
+  private readonly listeners: ToolListener[] = [];
+
+  /** Runs after a tool changed something, whichever screen, chat or widget asked for it. */
+  onApplied(listener: ToolListener): void {
+    this.listeners.push(listener);
+  }
 
   register<TInput>(definition: ToolDefinition<TInput>): void {
     if (this.tools.has(definition.name)) {
@@ -137,7 +145,11 @@ export class ToolRegistry {
       };
     }
 
-    return tool.handler(parsed.data);
+    const result = await tool.handler(parsed.data);
+    if (result.status === "applied") {
+      for (const listener of this.listeners) await listener(name, result);
+    }
+    return result;
   }
 }
 

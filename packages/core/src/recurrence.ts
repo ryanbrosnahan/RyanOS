@@ -1,4 +1,14 @@
 import { addDaysIso, nowIso } from "@ryanos/shared";
+import {
+  breaksMinimumGap,
+  daysBetweenKeys,
+  localKey,
+  localKeyToIso,
+  ruleFromPolicy,
+  scheduleHistory,
+  scheduleStatus,
+  type ScheduleRule
+} from "./schedule-rule.js";
 import type { RecurrenceEvent, RecurrencePolicy, RecurrenceState } from "./types.js";
 
 function eventDayKey(event: RecurrenceEvent): string {
@@ -29,6 +39,9 @@ export function calculateRecurrenceState(
   events: RecurrenceEvent[],
   now = nowIso()
 ): RecurrenceState {
+  const rule = ruleFromPolicy(policy);
+  if (rule) return stateForRule(policy, rule, events, now);
+
   const ordered = [...events].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
   const lastEvent = ordered.at(-1);
   const completed = effectiveCompletedRecurrenceEvents(events);
@@ -69,11 +82,40 @@ export function calculateRecurrenceState(
   return baseState;
 }
 
+function stateForRule(
+  policy: RecurrencePolicy,
+  rule: ScheduleRule,
+  events: RecurrenceEvent[],
+  now: string
+): RecurrenceState {
+  const today = localKey(now, rule.timezone);
+  const history = scheduleHistory(events, rule.timezone);
+  const status = scheduleStatus(rule, history, today);
+  const state: RecurrenceState = { recurrencePolicyId: policy.id, stalenessScore: 0, updatedAt: now };
+  const newestFirst = [...events].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
+  if (newestFirst[0]) state.lastEventAt = newestFirst[0].occurredAt;
+  if (status.lastDoneKey !== undefined) {
+    const last = newestFirst.find((event) =>
+      event.eventType === "completed" && localKey(event.occurredAt, rule.timezone) === status.lastDoneKey);
+    if (last) state.lastCompletedAt = last.occurredAt;
+  }
+  if (status.eligibleKey !== undefined) state.nextEligibleAt = localKeyToIso(status.eligibleKey, rule.timezone, "00:00");
+  if (status.dueKey !== undefined) {
+    state.nextDueAt = localKeyToIso(status.dueKey, rule.timezone, rule.timeOfDay);
+    state.stalenessScore = Math.max(0, daysBetweenKeys(status.dueKey, today));
+  }
+  return state;
+}
+
 export function isBeforeMinimumInterval(
   policy: RecurrencePolicy,
   candidateAt: string,
   events: RecurrenceEvent[]
 ): boolean {
+  const rule = ruleFromPolicy(policy);
+  if (rule) {
+    return breaksMinimumGap(rule, scheduleHistory(events, rule.timezone).completions, localKey(candidateAt, rule.timezone));
+  }
   if (!policy.minimumIntervalDays) {
     return false;
   }

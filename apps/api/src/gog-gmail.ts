@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { accountsForGogOAuth, prepareGogOAuth, withoutEarlierGrants, type GogOAuthContext } from "./gog-oauth.js";
 
 export type GogCommandResult = {
   stdout: string;
@@ -69,6 +70,7 @@ export type GogRemoteAuthComplete = {
 };
 
 export type GogGmailClientOptions = {
+  oauth?: GogOAuthContext;
   command?: string;
   runner?: GogRunner;
   env?: NodeJS.ProcessEnv;
@@ -339,8 +341,10 @@ export class GogGmailClient {
   private readonly runner: GogRunner;
   private readonly env: NodeJS.ProcessEnv;
   private readonly timeoutMs: number;
+  private readonly oauth: GogOAuthContext | undefined;
 
   constructor(options: GogGmailClientOptions = {}) {
+    this.oauth = options.oauth;
     this.command = options.command ?? "gog";
     this.runner = options.runner ?? defaultRunner;
     this.env = options.env ?? process.env;
@@ -348,12 +352,10 @@ export class GogGmailClient {
   }
 
   private async run(args: string[], timeoutMs = this.timeoutMs): Promise<GogCommandResult> {
-    return this.runner(args, {
+    const prepared = await prepareGogOAuth(args, { ...process.env, ...this.env }, this.oauth);
+    return this.runner(prepared.args, {
       command: this.command,
-      env: {
-        ...process.env,
-        ...this.env
-      },
+      env: prepared.env,
       timeoutMs
     });
   }
@@ -408,7 +410,7 @@ export class GogGmailClient {
     const result = await this.run(args, 30000);
     ensureSuccess(result, args.join(" "));
     const payload = parseJson(result.stdout, args.join(" "));
-    return arrayPayload(payload, ["accounts", "items", "results"])
+    return accountsForGogOAuth(arrayPayload(payload, ["accounts", "items", "results"]), this.oauth)
       .map(accountFromUnknown)
       .filter((account): account is GogAccount => account !== undefined);
   }
@@ -434,7 +436,7 @@ export class GogGmailClient {
     if (!authUrl) {
       throw new Error("gog remote auth did not return an authorization URL.");
     }
-    return { authUrl, raw };
+    return { authUrl: withoutEarlierGrants(authUrl), raw };
   }
 
   async completeRemoteAuth(input: { email: string; redirectUrl: string }): Promise<GogRemoteAuthComplete> {

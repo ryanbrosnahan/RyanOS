@@ -1,0 +1,12 @@
+[Unit]
+Description=Record passive RyanOS host health evidence
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash %h/.local/libexec/ryanos/host-health-snapshot.sh
+TimeoutStartSec=35s
+Nice=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ryanos-host-health
+NoNewPrivileges=true

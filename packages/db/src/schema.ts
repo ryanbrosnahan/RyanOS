@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
+  date,
+  doublePrecision,
   bigint,
   boolean,
   index,
@@ -1027,3 +1029,193 @@ export const sharedIntakeTokens = pgTable("shared_intake_tokens", {
   tokenHash: text("token_hash").notNull().unique(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull()
 });
+
+export const inboxSnoozes = pgTable("inbox_snoozes", {
+  userId: uuid("user_id").notNull().references(() => users.id),
+  kind: text("kind").notNull(),
+  refId: uuid("ref_id").notNull(),
+  snoozedUntil: timestamp("snoozed_until", { withTimezone: true }).notNull(),
+  ...timestamps
+}, (table) => ({
+  pk: primaryKey({ columns: [table.userId, table.kind, table.refId] })
+}));
+
+/** One row per practice answer, so progress is never overwritten. */
+export const vocabularyReviews = pgTable("vocabulary_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  entryId: uuid("entry_id").notNull().references(() => vocabularyEntries.id),
+  grade: text("grade").notNull(),
+  intervalDays: integer("interval_days").notNull(),
+  ease: real("ease").notNull(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }).notNull(),
+  dueOn: date("due_on").notNull()
+}, (table) => ({
+  entryReviewedIdx: index("vocabulary_reviews_entry_reviewed_idx").on(table.entryId, table.reviewedAt)
+}));
+
+export const weeklyReviews = pgTable("weekly_reviews", {
+  userId: uuid("user_id").notNull().references(() => users.id),
+  weekStart: date("week_start").notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  data: jsonb("data").notNull().default({}),
+  ...timestamps
+}, (table) => ({
+  pk: primaryKey({ columns: [table.userId, table.weekStart] })
+}));
+
+export const nudgeLog = pgTable("nudge_log", {
+  userId: uuid("user_id").notNull().references(() => users.id),
+  key: text("key").notNull(),
+  body: text("body").notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).notNull()
+}, (table) => ({
+  pk: primaryKey({ columns: [table.userId, table.key] }),
+  userSentIdx: index("nudge_log_user_sent_idx").on(table.userId, table.sentAt)
+}));
+
+export const people = pgTable("people", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  name: text("name").notNull(),
+  relation: text("relation"),
+  birthMonth: integer("birth_month"),
+  birthDay: integer("birth_day"),
+  birthYear: integer("birth_year"),
+  contact: text("contact"),
+  notes: text("notes"),
+  keepInTouchDays: integer("keep_in_touch_days"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ userIdx: index("people_user_idx").on(table.userId) }));
+
+export const personEntries = pgTable("person_entries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  personId: uuid("person_id").notNull().references(() => people.id),
+  kind: text("kind").notNull(),
+  body: text("body").notNull().default(""),
+  occurredOn: date("occurred_on").notNull(),
+  givenOn: date("given_on"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ personIdx: index("person_entries_person_idx").on(table.personId, table.occurredOn) }));
+
+export const houseThings = pgTable("house_things", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  name: text("name").notNull(),
+  room: text("room"),
+  model: text("model"),
+  serial: text("serial"),
+  boughtOn: date("bought_on"),
+  warrantyUntil: date("warranty_until"),
+  notes: text("notes"),
+  parts: jsonb("parts").notNull().default([]),
+  links: jsonb("links").notNull().default([]),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ userIdx: index("house_things_user_idx").on(table.userId) }));
+
+export const houseWork = pgTable("house_work", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  thingId: uuid("thing_id").notNull().references(() => houseThings.id),
+  doneOn: date("done_on").notNull(),
+  what: text("what").notNull(),
+  who: text("who"),
+  cost: doublePrecision("cost"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ thingIdx: index("house_work_thing_idx").on(table.thingId, table.doneOn) }));
+
+/** Optional settings of a task, kept apart so the items table stays as it is. */
+export const itemExtras = pgTable("item_extras", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  itemId: uuid("item_id").notNull().references(() => items.id),
+  logFields: jsonb("log_fields").notNull().default([]),
+  keepSteps: boolean("keep_steps").notNull().default(false),
+  remindAt: text("remind_at"),
+  waitingFor: text("waiting_for"),
+  followUpOn: date("follow_up_on"),
+  afterItemId: uuid("after_item_id").references(() => items.id),
+  personId: uuid("person_id").references(() => people.id),
+  thingId: uuid("thing_id").references(() => houseThings.id),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({
+  itemIdx: uniqueIndex("item_extras_item_idx").on(table.itemId),
+  userIdx: index("item_extras_user_idx").on(table.userId)
+}));
+
+export const checklistRounds = pgTable("checklist_rounds", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  itemId: uuid("item_id").notNull().references(() => items.id),
+  occurredOn: date("occurred_on").notNull(),
+  steps: jsonb("steps").notNull(),
+  restoredAt: timestamp("restored_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ itemIdx: index("checklist_rounds_item_idx").on(table.itemId, table.occurredOn) }));
+
+export const routineLogs = pgTable("routine_logs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  itemId: uuid("item_id").notNull().references(() => items.id),
+  occurredOn: date("occurred_on").notNull(),
+  happenedAt: timestamp("happened_at", { withTimezone: true }).notNull(),
+  site: text("site"),
+  weight: doublePrecision("weight"),
+  weightUnit: text("weight_unit"),
+  feeling: integer("feeling"),
+  note: text("note"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ itemIdx: uniqueIndex("routine_logs_item_day_idx").on(table.itemId, table.occurredOn) }));
+
+export const itemTags = pgTable("item_tags", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  itemId: uuid("item_id").notNull().references(() => items.id),
+  token: text("token").notNull(),
+  label: text("label"),
+  lastTappedAt: timestamp("last_tapped_at", { withTimezone: true }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  ...timestamps
+}, (table) => ({ tokenIdx: uniqueIndex("item_tags_token_idx").on(table.token) }));
+
+// Kept so records from the earlier task connection stay in place. No screen or route uses them yet.
+export const taskIntegrations = pgTable("task_integrations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  scopes: jsonb("scopes").$type<string[]>().notNull().default([]),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  ...timestamps
+});
+
+export const taskCaptures = pgTable("task_captures", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  integrationId: uuid("integration_id").notNull().references(() => taskIntegrations.id),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  sourceId: text("source_id").notNull(),
+  itemId: uuid("item_id").references(() => items.id, { onDelete: "set null" }),
+  suppressedAt: timestamp("suppressed_at", { withTimezone: true }),
+  suppressionReason: text("suppression_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+}, table => ({ sourceIdx: uniqueIndex("task_captures_source_idx").on(table.integrationId, table.sourceId) }));
+
+export const taskCompletionRequests = pgTable("task_completion_requests", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  captureId: uuid("capture_id").notNull().references(() => taskCaptures.id),
+  requestKey: text("request_key").notNull(),
+  itemRevision: integer("item_revision").notNull(),
+  status: text("status").notNull().default("pending"),
+  evidence: jsonb("evidence").notNull().default([]),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+  decidedAt: timestamp("decided_at", { withTimezone: true })
+}, table => ({ requestIdx: uniqueIndex("task_completion_requests_key_idx").on(table.captureId, table.requestKey) }));

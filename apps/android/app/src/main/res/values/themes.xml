@@ -4,4 +4,8 @@
     <item name="android:colorAccent">@color/ryanos_accent</item>
     <item name="android:windowLightStatusBar">true</item>
   </style>
+  <style name="Theme.RyanOS.Tag" parent="Theme.RyanOS">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+  </style>
 </resources>

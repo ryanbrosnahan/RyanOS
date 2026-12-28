@@ -23,3 +23,20 @@ local.properties
 .gradle/
 **/build/
 *.apk
+
+# Local captures, deployment evidence, browser state, and recordings
+output/
+.playwright/
+.playwright-cli/
+.gogcli/
+*.har
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pfx
+*.key
+
+# Written by scripts/ryanos-backup.sh
+backup-status/*
+!backup-status/.gitkeep

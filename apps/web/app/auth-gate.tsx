@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { createContext, FormEvent, useContext, useEffect, useState } from "react";
 import { apiFetch, apiPath } from "./api-client";
 
 type AuthSession = {
@@ -14,6 +14,10 @@ type AuthSession = {
 };
 
 type AuthMode = "sign-in" | "sign-up";
+
+type SessionInfo = { email: string; role: "superadmin" | "user"; signOut?: () => void };
+const SessionContext = createContext<SessionInfo>({ email: "", role: "user" });
+export const useSession = () => useContext(SessionContext);
 
 async function readResponseMessage(response: Response): Promise<string> {
   const text = await response.text();
@@ -85,10 +89,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   async function signOut() {
-    if (session?.authMode === "dev-local") {
-      setSession(session);
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -199,27 +199,14 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <>
-      <div className="border-b border-stone-300 bg-white">
-        <div className="mx-auto flex max-w-7xl items-center justify-end gap-3 px-5 py-2 text-sm text-stone-600 sm:px-8 lg:px-10">
-          <span className="truncate">{session.user.email}</span>
-          {session.authMode === "dev-local" ? (
-            <span className="rounded-md bg-stone-100 px-2 py-1 text-xs font-medium text-stone-600">
-              Local dev
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={signOut}
-              disabled={busy}
-              className="h-8 rounded-md border border-stone-300 px-3 font-medium text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Sign out
-            </button>
-          )}
-        </div>
-      </div>
+    <SessionContext.Provider
+      value={{
+        email: session.authMode === "dev-local" ? "Local development" : session.user.email,
+        role: session.user.role ?? "user",
+        ...(session.authMode === "dev-local" ? {} : { signOut: () => void signOut() })
+      }}
+    >
       {children}
-    </>
+    </SessionContext.Provider>
   );
 }

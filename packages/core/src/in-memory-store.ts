@@ -570,7 +570,7 @@ export class InMemoryRyanStore implements RyanStore {
     );
     const timestamp = nowIso();
     const stored: RecurrencePolicy = {
-      ...existing,
+      // A new rule replaces the old one whole; a leftover gap or target would change its meaning.
       ...policy,
       id: existing?.id ?? createId("recurrence"),
       createdAt: existing?.createdAt ?? timestamp,
@@ -1812,7 +1812,7 @@ export class InMemoryRyanStore implements RyanStore {
         if (recency !== 0) return recency;
         return b.purchaseCount - a.purchaseCount;
       })
-      .slice(0, Math.min(Math.max(filters.limit ?? 50, 1), 100));
+      .slice(0, Math.min(Math.max(filters.limit ?? 50, 1), 2000));
   }
 
   async createVocabularyEntry(data: VocabularyEntryCreateData): Promise<VocabularyEntry> {
@@ -1888,7 +1888,7 @@ export class InMemoryRyanStore implements RyanStore {
         ].some((value) => cleanQuery(value).includes(query));
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, Math.min(Math.max(filters.limit ?? 50, 1), 100));
+      .slice(0, Math.min(Math.max(filters.limit ?? 50, 1), 2000));
   }
 
   async getVocabularyEntry(entryId: UUID): Promise<VocabularyEntry | undefined> {

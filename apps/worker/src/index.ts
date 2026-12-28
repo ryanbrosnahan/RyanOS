@@ -16,6 +16,8 @@ import {
   signInternalCalendarSyncRequest
 } from "./internal-calendar-auth.js";
 
+import { internalNudgePath, signInternalNudgeRequest } from "./internal-nudge-auth.js";
+
 const apiUrl = process.env.RYANOS_API_URL?.trim() || "http://api:4000";
 const codexAutomationIngestToken = process.env.RYANOS_CODEX_AUTOMATION_INGEST_TOKEN?.trim()
   || process.env.RYANOS_RFP_INGEST_TOKEN?.trim();
@@ -209,6 +211,23 @@ async function requestLotteryCheck(body: Record<string, unknown>): Promise<unkno
   return result;
 }
 
+async function requestNudges(): Promise<unknown> {
+  const body = "{}";
+  const signed = signInternalNudgeRequest(await loadInternalEmailMasterKey(), body);
+  const response = await fetch(`${apiUrl}${internalNudgePath}`, {
+    method: "POST",
+    signal: AbortSignal.timeout(60_000),
+    headers: {
+      "content-type": "application/json",
+      "x-ryanos-internal-timestamp": signed.timestamp,
+      "x-ryanos-internal-signature": signed.signature
+    },
+    body
+  });
+  if (!response.ok) throw new Error(`Nudges returned HTTP ${response.status}`);
+  return response.json();
+}
+
 async function requestCalendarSync(body: Record<string, unknown>): Promise<unknown> {
   const serializedBody = JSON.stringify(body);
   const masterKey = await loadInternalEmailMasterKey();
@@ -336,6 +355,13 @@ if (calendarSyncEnabled) {
     void runScheduledCalendarSync();
   }, calendarSyncIntervalMinutes * 60_000);
 }
+
+// Nobody gets a nudge until they turn them on, so this costs one query when they are off.
+setInterval(() => {
+  requestNudges().catch((err: unknown) => {
+    console.error(`RyanOS nudge run failed: ${err instanceof Error ? err.message : String(err)}`);
+  });
+}, 10 * 60_000);
 
 const reportSources = configuredReportSources();
 if (rfpReportIngestEnabled && reportSources.length > 0) {

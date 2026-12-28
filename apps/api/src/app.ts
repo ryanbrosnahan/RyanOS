@@ -1,4 +1,14 @@
-import { PostgresSharedRepository } from "@ryanos/db";
+import { PostgresHomeStore, PostgresPersonalRecords, PostgresSharedRepository } from "@ryanos/db";
+import { registerIdeaRoutes } from "./idea-routes.js";
+import { registerIdeaTools } from "./idea-tools.js";
+import { registerPeopleAndHouseRoutes } from "./people-house-routes.js";
+import { sharedAdaptersFromEnv } from "./shared-adapters.js";
+import type { SharedTranscriber } from "./shared-capture.js";
+import { comesAfter, followRoutines, spareFor, taskExtras } from "./task-extras.js";
+import { registerHomeRoutes, weekStartOf } from "./home-routes.js";
+import { registerScheduleRoutes } from "./schedule-routes.js";
+import { runNudges, type NudgeFacts } from "./nudges.js";
+import { internalNudgePath, verifyInternalNudgeRequest } from "./internal-nudge-auth.js";
 import { registerSharedRoutes, sharedIntakePath } from "./shared-routes.js";
 import { internalSharedCapturePath } from "./internal-shared-auth.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -10,9 +20,22 @@ import {
   type ToolResult
 } from "@ryanos/ai";
 import {
+  addDaysToKey,
   buildAdherenceReport,
+  calculateRecurrenceState,
   createCoreToolRegistry,
+  describeRule,
+  InMemoryHomeStore,
+  InMemoryPersonalRecords,
+  type PersonalRecords,
+  type TaskExtras,
   InMemoryRyanStore,
+  localKey,
+  localKeyToIso,
+  purchaseCadence,
+  ruleFromPolicy,
+  scheduleHistory,
+  scheduleStatus,
   type Area,
   type DailyPlan,
   type EmailScanRun,
@@ -67,6 +90,7 @@ import {
   type GmailClientLike
 } from "./email-triage.js";
 import { GogGmailClient } from "./gog-gmail.js";
+import { googleOAuthContexts } from "./gog-oauth.js";
 import { normalizeGmailLinksInText } from "./gmail-links.js";
 import {
   CalendarConflictError,
@@ -301,7 +325,9 @@ const shoppingPatchItemBodySchema = z.object({
   name: z.string().min(1).optional(),
   category: shoppingCategorySchema.optional(),
   quantity: z.string().nullable().optional(),
-  note: z.string().nullable().optional()
+  note: z.string().nullable().optional(),
+  /** Takes it off the list without counting as bought. It can be restored. */
+  deleted: z.literal(true).optional()
 });
 
 const shoppingCheckItemBodySchema = z.object({
@@ -329,7 +355,7 @@ const vocabularyEntriesQuerySchema = z.object({
   languageCode: z.string().optional(),
   tag: z.string().optional(),
   status: z.enum(["active", "archived"]).default("active"),
-  limit: z.coerce.number().int().min(1).max(100).default(50)
+  limit: z.coerce.number().int().min(1).max(2000).default(50)
 });
 
 const vocabularyCreateEntryBodySchema = z.object({
@@ -480,6 +506,7 @@ const gmailAuthCompleteBodySchema = gmailAuthBodySchema.extend({
 });
 
 const calendarAuthBodySchema = z.object({
+  workflow: z.enum(["standard", "agent"]).default("standard"),
   email: z.string().trim().email()
 });
 
@@ -1062,8 +1089,13 @@ function recurrenceProgress(
     timeZone,
     referenceDateKey
   });
+  const rule = ruleFromPolicy(policy);
+  const ruleStatus = rule && scheduleStatus(rule, scheduleHistory(events, rule.timezone), referenceDateKey);
   let progressState = state;
-  if (fixedDueAt !== undefined) {
+  if (rule !== undefined) {
+    // Stored state is as of the last change; a fixed date moves on by itself, so work it out for the day shown.
+    progressState = calculateRecurrenceState(policy, events, localKeyToIso(referenceDateKey, rule.timezone));
+  } else if (fixedDueAt !== undefined) {
     const fixedDueKey = localDateKey(new Date(fixedDueAt), timeZone);
     progressState = {
       recurrencePolicyId: policy.id,
@@ -1087,6 +1119,12 @@ function recurrenceProgress(
       targetWindowDays: policy.targetWindowDays,
       preferredDays: policy.preferredDays ?? []
     },
+    ...(rule === undefined ? {} : {
+      rule,
+      summary: describeRule(rule),
+      ended: ruleStatus?.ended ?? false,
+      ...(ruleStatus?.remaining === undefined ? {} : { remaining: ruleStatus.remaining })
+    }),
     state: progressState,
     week: {
       startDate,
@@ -1847,8 +1885,11 @@ type AuthSessionPayload = {
 export function buildApp(options: {
   ai?: AiProvider;
   store?: RyanStore;
+  records?: PersonalRecords;
+  transcriber?: SharedTranscriber;
   emailClient?: GmailClientLike;
   calendarClient?: CalendarClientLike;
+  agentCalendarClient?: CalendarClientLike;
   lotterySource?: LotteryDataSource;
   authMode?: RyanOsAuthMode;
   devLocalRole?: UserRole;
@@ -1861,12 +1902,24 @@ export function buildApp(options: {
   const store = options.store ?? (database
     ? new PostgresRyanStore(database.db)
     : new InMemoryRyanStore());
+  const home = database && !options.store
+    ? new PostgresHomeStore(database.db, database.pool)
+    : new InMemoryHomeStore(store as InMemoryRyanStore);
+  const records = options.records ?? (database && !options.store
+    ? new PostgresPersonalRecords(database.db, database.pool)
+    : new InMemoryPersonalRecords());
   const messageStore = database ? new PostgresMessageStore(database.db) : undefined;
   const tools = createCoreToolRegistry(store);
+  registerIdeaTools({ tools, store, records });
+  followRoutines({ tools, store, records, onError: (error) => app.log.error({ err: error }, "Could not update the checklist or log after a completion") });
   const ai = options.ai ?? createAiProviderFromEnv();
-  const emailClient = options.emailClient ?? new GogGmailClient();
-  const calendarClient = options.calendarClient ?? new GogCalendarClient();
-  registerCalendarTools({ tools, store, client: calendarClient });
+  const oauth = googleOAuthContexts();
+  // Gmail is only retrieved for AI triage. Human Calendar operations retain the
+  // existing connection; AI tools get a separate client and file keyring.
+  const emailClient = options.emailClient ?? new GogGmailClient({ oauth: oauth.agentGmail });
+  const calendarClient = options.calendarClient ?? new GogCalendarClient({ oauth: oauth.standard });
+  const agentCalendarClient = options.agentCalendarClient ?? new GogCalendarClient({ oauth: oauth.agentCalendar });
+  registerCalendarTools({ tools, store, client: agentCalendarClient });
   const lotterySource = options.lotterySource ?? new OfficialLouisianaLotterySource();
   const authMode = options.authMode ?? authModeFromEnv();
   const devLocalRole = options.devLocalRole ?? "superadmin";
@@ -2675,6 +2728,7 @@ export function buildApp(options: {
       path === internalEmailScanPath ||
       path === internalCalendarSyncPath ||
       path === internalLotteryCheckPath ||
+      path === internalNudgePath ||
       path === sharedIntakePath ||
       path === internalSharedCapturePath
     );
@@ -3225,26 +3279,43 @@ export function buildApp(options: {
     return calendarStatusPayload(currentUserId(request) as UUID);
   });
 
+  async function calendarAuthContext(email: string, workflow: "standard" | "agent", userId: UUID) {
+    const existing = await store.findProviderAccountByExternalId(GOOGLE_CALENDAR_PROVIDER, email);
+    if (existing && existing.userId !== userId) {
+      throw new Error("That Google Calendar account is already linked to another RyanOS user.");
+    }
+    if (workflow === "agent" && !existing) {
+      throw new Error("Connect this account for normal Calendar use before enabling AI access.");
+    }
+    return {
+      existing,
+      client: workflow === "agent" ? agentCalendarClient : calendarClient,
+      // Separate service stores prevent Gmail reauthorization from replacing a
+      // Calendar grant for the same email (gog v0.15.0 deduplicates by email).
+      includeGmail: false
+    };
+  }
+
   app.post("/v1/integrations/calendar/auth/start", async (request: RyanOsRequest, reply) => {
     const body = calendarAuthBodySchema.parse(request.body ?? {});
     const userId = currentUserId(request) as UUID;
-    const existing = await store.findProviderAccountByExternalId(GOOGLE_CALENDAR_PROVIDER, body.email);
-    if (existing && existing.userId !== userId) {
-      reply.code(409);
-      return { error: "That Google Calendar account is already linked to another RyanOS user." };
-    }
-    const gmailAccount = await store.findProviderAccountByExternalId("gmail", body.email);
-    const includeGmail = gmailAccount?.userId === userId;
+    let context: Awaited<ReturnType<typeof calendarAuthContext>>;
     try {
-      const result = await calendarClient.startRemoteAuth({ email: body.email, includeGmail });
+      context = await calendarAuthContext(body.email, body.workflow, userId);
+    } catch (error) {
+      reply.code(409);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+    try {
+      const result = await context.client.startRemoteAuth({ email: body.email, includeGmail: context.includeGmail });
       return {
         authUrl: result.authUrl,
-        includeGmail,
+        workflow: body.workflow,
+        includeGmail: context.includeGmail,
         instructions: [
           "Open the Google authorization URL.",
-          includeGmail
-            ? "Approve Calendar access; RyanOS will keep Gmail read-only."
-            : "Approve Google Calendar access.",
+          body.workflow === "agent" ? "Approve separate AI Calendar access." : "Approve Google Calendar access for normal app use.",
+          ...(context.includeGmail ? ["Gmail access remains read-only."] : []),
           "Copy the final redirect URL and paste it back into RyanOS."
         ]
       };
@@ -3257,14 +3328,27 @@ export function buildApp(options: {
   app.post("/v1/integrations/calendar/auth/complete", async (request: RyanOsRequest, reply) => {
     const body = calendarAuthCompleteBodySchema.parse(request.body ?? {});
     const userId = currentUserId(request) as UUID;
-    const gmailAccount = await store.findProviderAccountByExternalId("gmail", body.email);
-    const includeGmail = gmailAccount?.userId === userId;
+    let context: Awaited<ReturnType<typeof calendarAuthContext>>;
     try {
-      await calendarClient.completeRemoteAuth({
+      context = await calendarAuthContext(body.email, body.workflow, userId);
+    } catch (error) {
+      reply.code(409);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+    try {
+      await context.client.completeRemoteAuth({
         email: body.email,
         redirectUrl: body.redirectUrl,
-        includeGmail
+        includeGmail: context.includeGmail
       });
+      if (body.workflow === "agent") {
+        // Do not overwrite the human connection's scopes or ownership metadata.
+        const authorized = (await context.client.listAccounts()).some((account) =>
+          account.email.toLowerCase() === body.email.toLowerCase() &&
+          account.scopes.some((scope) => scope.toLowerCase().includes("calendar")));
+        if (!authorized) throw new Error("AI Calendar authorization could not be verified.");
+        return { workflow: "agent", connected: true, ...(await calendarStatusPayload(userId)) };
+      }
       const accounts = await syncCalendarAccounts({
         store,
         client: calendarClient,
@@ -3278,26 +3362,8 @@ export function buildApp(options: {
         return { error: "Calendar authorization completed, but RyanOS could not sync the account." };
       }
       await syncCalendarCatalog({ store, client: calendarClient, account });
-      await syncUserCalendars({
-        store,
-        client: calendarClient,
-        userId,
-        refreshCatalog: false
-      });
-      if (includeGmail) {
-        await syncGmailAccounts({
-          store,
-          client: emailClient,
-          userId,
-          accountEmail: body.email,
-          includeNewAccounts: false
-        });
-      }
-      await store.upsertUserIntegrationSetting({
-        userId,
-        integrationId: "calendar",
-        enabled: true
-      });
+      await syncUserCalendars({ store, client: calendarClient, userId, refreshCatalog: false });
+      await store.upsertUserIntegrationSetting({ userId, integrationId: "calendar", enabled: true });
       return calendarStatusPayload(userId);
     } catch (error) {
       reply.code(503);
@@ -4437,6 +4503,10 @@ export function buildApp(options: {
       completedAt?: string;
     };
     recurrence?: ReturnType<typeof recurrenceProgress>;
+    extras?: TaskExtras;
+    /** The unfinished task that has to be done first. */
+    blockedBy?: { id: string; title: string };
+    spare?: ReturnType<typeof spareFor>;
   };
 
   type DashboardItem = DashboardItemBase & {
@@ -4483,7 +4553,11 @@ export function buildApp(options: {
 
   function cadenceDueDateKey(item: DashboardItemBase, timeZone: string): string | undefined {
     const policyType = item.recurrence?.policy.type;
-    if (policyType !== "completion_based" && policyType !== "minimum_interval") return undefined;
+    if (
+      item.recurrence?.rule === undefined &&
+      policyType !== "completion_based" &&
+      policyType !== "minimum_interval"
+    ) return undefined;
     const nextDueAt = item.recurrence?.state?.nextDueAt;
     return nextDueAt === undefined ? undefined : localDateKey(new Date(nextDueAt), timeZone);
   }
@@ -4494,7 +4568,7 @@ export function buildApp(options: {
     referenceDateKey: string
   ): string | undefined {
     const policy = item.recurrence?.policy;
-    if (policy === undefined) return undefined;
+    if (policy === undefined || item.recurrence?.rule !== undefined) return undefined;
     return fixedScheduleDueDateKeyForPolicy({
       policy,
       state: item.recurrence?.state,
@@ -4510,7 +4584,7 @@ export function buildApp(options: {
     referenceDateKey: string
   ): string | undefined {
     const policy = item.recurrence?.policy;
-    if (policy === undefined) return undefined;
+    if (policy === undefined || item.recurrence?.rule !== undefined) return undefined;
     return fixedScheduleDueAtForPolicy({
       policy,
       state: item.recurrence?.state,
@@ -4618,7 +4692,10 @@ export function buildApp(options: {
       }
     }
 
-    if (item.recurrence?.policy.type === "target_frequency") {
+    if (item.recurrence?.rule !== undefined) {
+      if (item.recurrence.ended) signals.push("schedule ended");
+      else if (item.recurrence.remaining !== undefined) signals.push(`${item.recurrence.remaining} left`);
+    } else if (item.recurrence?.policy.type === "target_frequency") {
       const target = item.recurrence.week.targetCount ?? item.recurrence.policy.targetCount ?? 0;
       const completed = item.recurrence.week.completedCount;
       const remaining = Math.max(0, target - completed);
@@ -4684,8 +4761,9 @@ export function buildApp(options: {
   }
 
   async function itemForDashboard(item: Item, timeZone: string, referenceDateKey: string): Promise<DashboardItem> {
-    const [policy, itemArea, itemProject, progressNotes, checklistItems] = await Promise.all([
+    const [policy, extras, itemArea, itemProject, progressNotes, checklistItems] = await Promise.all([
       store.findRecurrencePolicyForItem(item.id),
+      taskExtras(records, item.userId, item.id),
       item.areaId === undefined ? Promise.resolve(undefined) : store.getArea(item.areaId),
       item.projectId === undefined ? Promise.resolve(undefined) : store.getProject(item.projectId),
       store.listItemProgressNotes({ userId: item.userId, itemId: item.id, limit: 200 }),
@@ -4700,6 +4778,7 @@ export function buildApp(options: {
       area: area === undefined ? undefined : areaForDashboard(area),
       project: itemProject === undefined ? undefined : projectForDashboard(itemProject)
     };
+    const blockedBy = await comesAfter(store, extras);
     const dayBounds = localDayBounds(referenceDateKey, timeZone);
     const completion: DashboardItem["completion"] = {
       completedToday:
@@ -4722,7 +4801,9 @@ export function buildApp(options: {
         total: checklistItems.length,
         completed: checklistItems.filter((checklistItem) => checklistItem.checkedAt !== undefined).length
       },
-      completion
+      completion,
+      ...(extras === undefined ? {} : { extras }),
+      ...(blockedBy === undefined ? {} : { blockedBy })
     };
     if (!policy) return withDashboardPriority(dashboardItem, timeZone, referenceDateKey);
 
@@ -4730,8 +4811,10 @@ export function buildApp(options: {
       store.listRecurrenceEvents(policy.id),
       store.getRecurrenceState(policy.id)
     ]);
+    const spare = spareFor(policy, events, timeZone, referenceDateKey);
     return withDashboardPriority({
       ...dashboardItem,
+      ...(spare === undefined ? {} : { spare }),
       recurrence: recurrenceProgress(policy, state, events, timeZone, referenceDateKey, item.createdAt)
     }, timeZone, referenceDateKey);
   }
@@ -4769,15 +4852,19 @@ export function buildApp(options: {
   }
 
   function itemVisibleByDefault(item: DashboardItem): boolean {
-    return item.starred || item.hiddenUntil === undefined;
+    return item.starred || (item.hiddenUntil === undefined && item.blockedBy === undefined);
   }
 
   function itemNeedsAttentionToday(item: DashboardItem, timeZone: string, dateKey: string): boolean {
     if (item.status === "done") return item.completion.completedToday;
+    if (item.blockedBy !== undefined) return false;
+    // While waiting on someone, only the day to chase them matters.
+    if (item.status === "waiting" && item.extras?.followUpOn !== undefined) return item.extras.followUpOn <= dateKey;
     if (item.dueAt !== undefined && localDateKey(new Date(item.dueAt), timeZone) <= dateKey) return true;
     if (item.recurrence === undefined) return false;
     const cadenceDueKey = cadenceDueDateKey(item, timeZone);
     if (cadenceDueKey !== undefined) return cadenceDueKey <= dateKey;
+    if (item.recurrence.rule !== undefined) return false;
     const fixedDueKey = fixedScheduleDueDateKey(item, timeZone, dateKey);
     if (fixedDueKey !== undefined) return fixedDueKey <= dateKey;
     const today = item.recurrence.week.days.find((day) => day.date === dateKey);
@@ -4858,6 +4945,7 @@ export function buildApp(options: {
     recurrenceLeadDays: number
   ): boolean {
     if (item.starred) return true;
+    if (item.blockedBy !== undefined) return false;
     if (item.recurrence === undefined) return true;
     if (dashboardItemCheckedForMobile(item, dateKey)) return true;
     const cadenceDueKey = cadenceDueDateKey(item, timeZone);
@@ -4979,6 +5067,8 @@ export function buildApp(options: {
   }
 
   function mobileRecurrenceSummary(recurrence: NonNullable<DashboardItem["recurrence"]>): string {
+    // Widgets are small: only set dates need the full sentence, the rest have a short form below.
+    if (recurrence.summary !== undefined && recurrence.policy.type === "fixed_schedule") return recurrence.summary;
     const target = recurrence.week.targetCount;
     if (target !== undefined) return `${recurrence.week.completedCount}/${target}`;
     if (recurrence.policy.type === "fixed_schedule") {
@@ -5168,6 +5258,8 @@ export function buildApp(options: {
     lastPurchasedAt?: string;
     purchaseCount: number;
     staple: boolean;
+    /** Worked out from past purchase dates. */
+    cadence?: { everyDays: number; nextOn: string; due: boolean };
   };
 
   function shoppingCatalogStaple(item: ShoppingCatalogItem | undefined): boolean {
@@ -5232,15 +5324,29 @@ export function buildApp(options: {
     activeNormalizedNames: Set<string>;
     limit: number;
   }): Promise<ShoppingSuggestionView[]> {
-    const catalogItems = await store.listShoppingCatalogItems({
-      userId: input.userId,
-      limit: Math.max(input.limit * 3, input.limit)
-    });
+    const [catalogItems, purchases] = await Promise.all([
+      store.listShoppingCatalogItems({ userId: input.userId, limit: 2000 }),
+      home.listPurchases(input.userId)
+    ]);
+    const purchaseDays = new Map<string, string[]>();
+    for (const purchase of purchases) {
+      const days = purchaseDays.get(purchase.normalizedName) ?? [];
+      days.push(localKey(purchase.at, "America/Chicago"));
+      purchaseDays.set(purchase.normalizedName, days);
+    }
+    const today = localKey(nowIso(), "America/Chicago");
     return catalogItems
-      .sort(compareShoppingCatalogItems)
       .filter((item) => !input.activeNormalizedNames.has(item.normalizedName))
+      .map((item) => {
+        const cadence = purchaseCadence(purchaseDays.get(item.normalizedName) ?? []);
+        return { item, cadence: cadence && { ...cadence, due: cadence.nextOn <= addDaysToKey(today, 2) } };
+      })
+      .sort((a, b) =>
+        // Staples that are probably running out come first; everything else keeps its order.
+        Number(shoppingCatalogStaple(b.item) && b.cadence?.due === true) - Number(shoppingCatalogStaple(a.item) && a.cadence?.due === true) ||
+        compareShoppingCatalogItems(a.item, b.item))
       .slice(0, input.limit)
-      .map(shoppingSuggestionView);
+      .map(({ item, cadence }) => ({ ...shoppingSuggestionView(item), ...(cadence ? { cadence } : {}) }));
   }
 
   async function shoppingListPayload(input: {
@@ -5255,7 +5361,7 @@ export function buildApp(options: {
       checkedAfter: shoppingLingerAfter(input.lingerHours),
       limit: 200
     });
-    const catalogItems = await store.listShoppingCatalogItems({ userId: input.userId, limit: 200 });
+    const catalogItems = await store.listShoppingCatalogItems({ userId: input.userId, limit: 2000 });
     const catalogByName = new Map(catalogItems.map((item) => [item.normalizedName, item]));
     const activeNormalizedNames = new Set(items.map((item) => item.normalizedName));
     return {
@@ -5275,7 +5381,7 @@ export function buildApp(options: {
   }
 
   async function findShoppingCatalogItem(userId: string, normalizedName: string): Promise<ShoppingCatalogItem | undefined> {
-    const catalogItems = await store.listShoppingCatalogItems({ userId, limit: 100 });
+    const catalogItems = await store.listShoppingCatalogItems({ userId, limit: 2000 });
     return catalogItems.find((item) => item.normalizedName === normalizedName);
   }
 
@@ -5451,6 +5557,12 @@ export function buildApp(options: {
     createdAt: string;
   };
 
+  /** In dev-local mode the store holds a generated id for the one local user, so there is nothing to compare. */
+  async function ownsVocabularyEntry(request: RyanOsRequest, entryId: string): Promise<boolean> {
+    if (authMode === "dev-local") return true;
+    return (await store.getVocabularyEntry(entryId))?.userId === currentUserId(request);
+  }
+
   function vocabularyEntryView(entry: VocabularyEntry): VocabularyEntryView {
     const view: VocabularyEntryView = {
       id: entry.id,
@@ -5503,7 +5615,7 @@ export function buildApp(options: {
     const entryIds = new Set(entries.map((entry) => entry.id));
     const encounters = (await store.listVocabularyEncounters({
       userId: input.userId,
-      limit: Math.min(Math.max(entries.length * 3, 50), 300)
+      limit: Math.min(Math.max(entries.length * 3, 50), 6000)
     })).filter((encounter) => entryIds.has(encounter.entryId));
     const encountersByEntryId: Record<string, VocabularyEncounterView[]> = {};
     for (const encounter of encounters) {
@@ -5733,6 +5845,73 @@ export function buildApp(options: {
     };
   }
 
+  registerScheduleRoutes(app, { store, tools, userId: currentUserId, itemView: itemForDashboard });
+  registerHomeRoutes(app, {
+    store,
+    home,
+    records,
+    userId: currentUserId,
+    itemView: itemForDashboard,
+    // Shared links belong to signed-in users; the local development user has none.
+    ...(database ? {
+      listShared: async (userId: string) => userId === "local-owner" ? [] : new PostgresSharedRepository(database.pool).list(userId, 0)
+    } : {})
+  });
+
+  const { transcriber = sharedAdaptersFromEnv().transcriber } = options;
+  registerPeopleAndHouseRoutes(app, { store, records, userId: currentUserId });
+  registerIdeaRoutes(app, {
+    store,
+    records,
+    tools,
+    userId: currentUserId,
+    itemView: itemForDashboard,
+    todaysTasks: async (userId, timezone, dateKey) => (await dashboardItemsForDay(userId, timezone, dateKey))
+      .filter((item) => item.starred || itemNeedsAttentionToday(item, timezone, dateKey)),
+    ai: async (userId) => await integrationEnabled(userId, "ai") ? ai : undefined,
+    ...(transcriber ? { transcriber } : {})
+  });
+
+  async function nudgeFacts(userId: string, timezone: string, today: string): Promise<NudgeFacts> {
+    const items = (await dashboardItemsForDay(userId, timezone, today))
+      .filter((item) => item.status !== "done" && itemNeedsAttentionToday(item, timezone, today));
+    const cards = await home.listWordCards(userId);
+    const review = await home.getWeeklyReview(userId, weekStartOf(today));
+    return {
+      items: items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        dueNow: true,
+        ...(item.recurrence?.rule?.timeOfDay === undefined ? {} : { at: item.recurrence.rule.timeOfDay })
+      })),
+      practiceDue: cards.filter((card) => card.last !== undefined && card.last.dueOn <= today).length,
+      reviewDone: review?.completedAt !== undefined
+    };
+  }
+
+  app.post(internalNudgePath, async (request, reply) => {
+    const { vault } = await loadSecretVaultFromEnv();
+    const timestamp = request.headers["x-ryanos-internal-timestamp"];
+    const signature = request.headers["x-ryanos-internal-signature"];
+    if (!vault || !verifyInternalNudgeRequest({
+      masterKey: vault.key,
+      body: JSON.stringify(request.body ?? {}),
+      timestamp: typeof timestamp === "string" ? timestamp : undefined,
+      signature: typeof signature === "string" ? signature : undefined
+    })) {
+      reply.code(401);
+      return { error: "Invalid internal authentication" };
+    }
+    const { token } = await resolveTelegramBotToken(database ? { db: database.db } : {});
+    if (!token) return { users: 0, sent: 0, failed: 0 };
+    return runNudges({
+      store,
+      home,
+      facts: (userId, settings, today) => nudgeFacts(userId, settings.timezone, today),
+      send: async (chatId, text) => { await sendTelegramMessage({ token, chatId, text }); }
+    });
+  });
+
   app.get("/v1/taxonomy", async (request) => {
     const query = taxonomyQuerySchema.parse(request.query);
     const [areas, projects] = await Promise.all([
@@ -5779,6 +5958,7 @@ export function buildApp(options: {
     if (body.category !== undefined) patch.category = body.category;
     if (body.quantity !== undefined) patch.quantity = body.quantity;
     if (body.note !== undefined) patch.note = body.note;
+    if (body.deleted) patch.deletedAt = nowIso();
     const updated = await store.updateShoppingItem(params.itemId, patch);
     catalogItem ??= await findShoppingCatalogItem(body.userId, updated.normalizedName);
     return {
@@ -5888,11 +6068,11 @@ export function buildApp(options: {
     }
   });
 
-  app.patch("/v1/vocabulary/entries/:entryId", async (request, reply) => {
+  app.patch("/v1/vocabulary/entries/:entryId", async (request: RyanOsRequest, reply) => {
     const params = vocabularyEntryParamsSchema.parse(request.params);
     const body = vocabularyPatchEntryBodySchema.parse(request.body);
     const existing = await store.getVocabularyEntry(params.entryId);
-    if (!existing || existing.deletedAt !== undefined) {
+    if (!existing || !(await ownsVocabularyEntry(request, existing.id)) || existing.deletedAt !== undefined) {
       reply.code(404);
       return { error: "Vocabulary entry not found" };
     }

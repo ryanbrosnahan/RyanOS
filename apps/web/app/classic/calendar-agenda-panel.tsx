@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { CalendarDays, Clock3, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { apiFetch, apiPath } from "./api-client";
+import { apiFetch, apiPath } from "../api-client";
 
 type AgendaEntry = {
   id: string;

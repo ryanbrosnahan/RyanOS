@@ -1,7 +1,7 @@
 "use client";
 
 import { TaskScopeNavigation } from "./task-scope-navigation";
-import { TaskAdherenceReport } from "./adherence-report";
+import { TaskAdherenceReport } from "../adherence-report";
 
 import {
   BookOpen,
@@ -34,13 +34,13 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { apiFetch, apiPath } from "./api-client";
+import { apiFetch, apiPath } from "../api-client";
 import {
   ItemProgressDetails,
   ItemProgressSummaryLine,
   type ItemDetailIntent,
   type ItemDetailIntentKind
-} from "./item-progress-details";
+} from "../item-progress-details";
 
 type RecurrenceDay = {
   date: string;
@@ -858,7 +858,7 @@ export function ItemsPanel({ overview, footer }: { overview?: ReactNode; footer?
       {overview}
       <section className="min-w-0 rounded-md border border-stone-300 bg-white p-3">
       {deleteConfirmItem ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/30 px-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
           <div
             role="alertdialog"
             aria-modal="true"

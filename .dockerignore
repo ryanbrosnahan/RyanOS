@@ -17,3 +17,14 @@ releases/
 .gogcli/
 *.log
 .DS_Store
+
+output/
+.playwright/
+.playwright-cli/
+*.har
+*.jks
+*.keystore
+*.pem
+*.p12
+*.pfx
+*.key

@@ -11,8 +11,11 @@ import {
   Trash2,
   X
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { apiFetch, apiPath } from "../api-client";
+import { toast } from "../client";
+import { restoreRecord } from "../task-data";
 
 type VocabularyCategory =
   | "general"
@@ -137,7 +140,8 @@ export function VocabularyPanel() {
   const [category, setCategory] = useState<VocabularyCategory | "">("");
   const [context, setContext] = useState("");
   const [tagText, setTagText] = useState("");
-  const [query, setQuery] = useState("");
+  const linkedQuery = useSearchParams().get("q") ?? "";
+  const [query, setQuery] = useState(linkedQuery);
   const [filterCategory, setFilterCategory] = useState("");
   const [filterLanguage, setFilterLanguage] = useState("");
   const [filterTag, setFilterTag] = useState("");
@@ -168,7 +172,7 @@ export function VocabularyPanel() {
     setError("");
     try {
       const params = new URLSearchParams({
-        limit: "100"
+        limit: "2000"
       });
       const nextQuery = overrides.query ?? query;
       const nextCategory = overrides.category ?? filterCategory;
@@ -191,8 +195,9 @@ export function VocabularyPanel() {
   }
 
   useEffect(() => {
-    void refresh();
-  }, []);
+    setQuery(linkedQuery);
+    void refresh({ query: linkedQuery });
+  }, [linkedQuery]);
 
   async function addEntry(event: FormEvent) {
     event.preventDefault();
@@ -213,7 +218,7 @@ export function VocabularyPanel() {
         })
       });
       if (!response.ok) throw new Error(`Vocabulary API ${response.status}`);
-      setData(await response.json());
+      await refresh();
       setTerm("");
       setContext("");
       setTagText("");
@@ -259,7 +264,7 @@ export function VocabularyPanel() {
         })
       });
       if (!response.ok) throw new Error(`Vocabulary API ${response.status}`);
-      setData(await response.json());
+      await refresh();
       setEditingId(null);
       setEditState(null);
     } catch (err) {
@@ -282,7 +287,7 @@ export function VocabularyPanel() {
         const payload = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(payload.error ?? `Vocabulary API ${response.status}`);
       }
-      setData(await response.json());
+      await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -302,7 +307,11 @@ export function VocabularyPanel() {
         })
       });
       if (!response.ok) throw new Error(`Vocabulary API ${response.status}`);
-      setData(await response.json());
+      await refresh();
+      toast(`Deleted: ${entry.term}`, async () => {
+        await restoreRecord("word", entry.id);
+        await refresh();
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -314,25 +323,26 @@ export function VocabularyPanel() {
     <div className="space-y-5">
       <form
         onSubmit={addEntry}
-        className="rounded-lg border border-stone-300 bg-white p-4 shadow-sm"
+        className="rounded-lg border border-stone-300 bg-white p-4"
       >
         <div className="grid gap-3 lg:grid-cols-[1fr_7rem_11rem_auto]">
           <input
             value={term}
             onChange={(event) => setTerm(event.target.value)}
-            placeholder="Add word or term"
-            className="h-11 min-w-0 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+            aria-label="Add word or term" placeholder="Add word or term"
+            className="h-11 min-w-0 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
           />
           <input
             value={languageCode}
             onChange={(event) => setLanguageCode(event.target.value)}
-            placeholder="en"
-            className="h-11 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+            aria-label="Language code" placeholder="en"
+            className="h-11 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
           />
           <select
             value={category}
-            onChange={(event) => setCategory(event.target.value as VocabularyCategory | "")}
-            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-indigo-500"
+            aria-label="Category"
+                        onChange={(event) => setCategory(event.target.value as VocabularyCategory | "")}
+            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-sky-600"
           >
             <option value="">Auto category</option>
             {categories.map((option) => (
@@ -343,7 +353,7 @@ export function VocabularyPanel() {
           </select>
           <button
             disabled={busy || !term.trim()}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-indigo-700 px-4 text-sm font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:bg-stone-300"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-sky-700 px-4 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:bg-stone-300"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             Add
@@ -353,21 +363,21 @@ export function VocabularyPanel() {
           <input
             value={context}
             onChange={(event) => setContext(event.target.value)}
-            placeholder="Context or source note"
-            className="h-11 min-w-0 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+            aria-label="Context or source note" placeholder="Context or source note"
+            className="h-11 min-w-0 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
           />
           <input
             value={tagText}
             onChange={(event) => setTagText(event.target.value)}
-            placeholder="tags"
-            className="h-11 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+            aria-label="Tags, separated by commas" placeholder="Tags"
+            className="h-11 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
           />
         </div>
       </form>
 
       <form
         onSubmit={applyFilters}
-        className="rounded-lg border border-stone-300 bg-white p-4 shadow-sm"
+        className="rounded-lg border border-stone-300 bg-white p-4"
       >
         <div className="grid gap-3 lg:grid-cols-[1fr_11rem_8rem_10rem_auto_auto]">
           <div className="relative">
@@ -375,14 +385,15 @@ export function VocabularyPanel() {
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search words"
-              className="h-11 w-full rounded-md border border-stone-300 pl-9 pr-3 text-sm outline-none focus:border-indigo-500"
+              aria-label="Search words" placeholder="Search words"
+              className="h-11 w-full rounded-md border border-stone-300 pl-9 pr-3 text-sm outline-none focus:border-sky-600"
             />
           </div>
           <select
             value={filterCategory}
+            aria-label="Filter by category"
             onChange={(event) => setFilterCategory(event.target.value)}
-            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-indigo-500"
+            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-sky-600"
           >
             <option value="">All categories</option>
             {categories.map((option) => (
@@ -393,8 +404,9 @@ export function VocabularyPanel() {
           </select>
           <select
             value={filterLanguage}
+            aria-label="Filter by language"
             onChange={(event) => setFilterLanguage(event.target.value)}
-            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-indigo-500"
+            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-sky-600"
           >
             <option value="">Any lang</option>
             {languages.map((option) => (
@@ -405,8 +417,9 @@ export function VocabularyPanel() {
           </select>
           <select
             value={filterTag}
+            aria-label="Filter by tag"
             onChange={(event) => setFilterTag(event.target.value)}
-            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-indigo-500"
+            className="h-11 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-sky-600"
           >
             <option value="">Any tag</option>
             {tags.map((option) => (
@@ -445,25 +458,28 @@ export function VocabularyPanel() {
             return (
               <article
                 key={entry.id}
-                className="rounded-lg border border-stone-300 bg-white p-4 shadow-sm"
+                className="rounded-lg border border-stone-300 bg-white p-4"
               >
                 {isEditing ? (
                   <div className="space-y-3">
                     <div className="grid gap-3 md:grid-cols-[1fr_7rem_11rem]">
                       <input
+                        aria-label="Word"
                         value={editState.term}
                         onChange={(event) => updateEdit({ term: event.target.value })}
-                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                       />
                       <input
+                        aria-label="Language code"
                         value={editState.languageCode}
                         onChange={(event) => updateEdit({ languageCode: event.target.value })}
-                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                       />
                       <select
                         value={editState.category}
+                        aria-label="Category"
                         onChange={(event) => updateEdit({ category: event.target.value })}
-                        className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-indigo-500"
+                        className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm outline-none focus:border-sky-600"
                       >
                         {categories.map((option) => (
                           <option key={option} value={option}>
@@ -476,41 +492,41 @@ export function VocabularyPanel() {
                       value={editState.definition}
                       onChange={(event) => updateEdit({ definition: event.target.value })}
                       rows={3}
-                      placeholder="Definition"
-                      className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      aria-label="Definition" placeholder="Definition"
+                      className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm outline-none focus:border-sky-600"
                     />
                     <div className="grid gap-3 md:grid-cols-3">
                       <input
                         value={editState.partOfSpeech}
                         onChange={(event) => updateEdit({ partOfSpeech: event.target.value })}
-                        placeholder="Part of speech"
-                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                        aria-label="Part of speech" placeholder="Part of speech"
+                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                       />
                       <input
                         value={editState.pronunciation}
                         onChange={(event) => updateEdit({ pronunciation: event.target.value })}
-                        placeholder="Pronunciation"
-                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                        aria-label="Pronunciation" placeholder="Pronunciation"
+                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                       />
                       <input
                         value={editState.translation}
                         onChange={(event) => updateEdit({ translation: event.target.value })}
-                        placeholder="Translation"
-                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                        aria-label="Translation" placeholder="Translation"
+                        className="h-10 rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                       />
                     </div>
                     <textarea
                       value={editState.notes}
                       onChange={(event) => updateEdit({ notes: event.target.value })}
                       rows={2}
-                      placeholder="Notes"
-                      className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+                      aria-label="Notes" placeholder="Notes"
+                      className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm outline-none focus:border-sky-600"
                     />
                     <input
                       value={editState.tags}
                       onChange={(event) => updateEdit({ tags: event.target.value })}
-                      placeholder="tags"
-                      className="h-10 w-full rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-indigo-500"
+                      aria-label="Tags, separated by commas" placeholder="Tags"
+                      className="h-10 w-full rounded-md border border-stone-300 px-3 text-sm outline-none focus:border-sky-600"
                     />
                     <div className="flex justify-end gap-2">
                       <button
@@ -527,7 +543,7 @@ export function VocabularyPanel() {
                       <button
                         type="button"
                         onClick={() => saveEdit(entry)}
-                        className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-indigo-700 px-3 text-sm font-semibold text-white hover:bg-indigo-800"
+                        className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-sky-700 px-3 text-sm font-semibold text-white hover:bg-sky-800"
                       >
                         <Check className="h-4 w-4" aria-hidden="true" />
                         Save
@@ -565,6 +581,7 @@ export function VocabularyPanel() {
                         </button>
                         <button
                           type="button"
+                          aria-label={`Delete ${entry.term}`} title="Delete"
                           onClick={() => archiveEntry(entry)}
                           className="inline-flex h-9 items-center justify-center rounded-md border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 hover:bg-stone-50"
                         >
@@ -612,7 +629,7 @@ export function VocabularyPanel() {
 
                     {encounters.length > 0 ? (
                       <div className="rounded-md border border-stone-200 bg-stone-50 p-3">
-                        <h3 className="text-xs font-semibold uppercase tracking-normal text-stone-500">
+                        <h3 className="text-sm font-semibold text-stone-600">
                           Encounters
                         </h3>
                         <div className="mt-2 space-y-2">

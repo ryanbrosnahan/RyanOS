@@ -2,6 +2,15 @@ import { ToolRegistry, toolEnvelopeSchema } from "@ryanos/ai";
 import { addDaysIso, nowIso } from "@ryanos/shared";
 import { z } from "zod";
 import { calculateRecurrenceState, isBeforeMinimumInterval } from "./recurrence.js";
+import {
+  describeRule,
+  localKey,
+  policyFieldsForRule,
+  ruleFromPolicy,
+  scheduleHistory,
+  scheduleRuleSchema,
+  scheduleStatus
+} from "./schedule-rule.js";
 import type { ItemCreateData, ItemPatch, RyanStore, VocabularyEntryPatch } from "./store.js";
 import type { JsonObject, UUID } from "@ryanos/shared";
 import type {
@@ -10,6 +19,8 @@ import type {
   ItemChecklistItem,
   ItemProgressNote,
   Project,
+  RecurrenceEvent,
+  RecurrencePolicy,
   ShoppingCatalogItem,
   ShoppingListItem,
   VocabularyEntry
@@ -526,6 +537,12 @@ async function audit(
     log.sourceMessageId = input.sourceMessageId;
   }
   return store.addAuditLog(log);
+}
+
+function ruleHasEnded(policy: RecurrencePolicy, events: RecurrenceEvent[]): boolean {
+  const rule = ruleFromPolicy(policy);
+  return rule !== undefined &&
+    scheduleStatus(rule, scheduleHistory(events, rule.timezone), localKey(nowIso(), rule.timezone)).ended;
 }
 
 export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
@@ -1266,6 +1283,7 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
       userId: userIdSchema,
       itemRef: z.string().min(1),
       completedAt: z.string().optional(),
+      overrideMinimumInterval: z.boolean().default(false),
       note: z.string().optional()
     }),
     handler: async (input) => {
@@ -1292,6 +1310,17 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
 
       const completedAt = input.completedAt ?? nowIso();
       const policy = await store.findRecurrencePolicyForItem(best.record.id);
+      if (
+        policy &&
+        ruleFromPolicy(policy) !== undefined &&
+        !input.overrideMinimumInterval &&
+        isBeforeMinimumInterval(policy, completedAt, await store.listRecurrenceEvents(policy.id))
+      ) {
+        return {
+          status: "needs_confirmation",
+          confirmationPrompt: `That is sooner than the minimum gap for "${best.record.title}". Record it anyway?`
+        };
+      }
       // Completion closes an occurrence, not the recurring item itself.
       const item = await store.updateItem(best.record.id, {
         status: policy ? (best.record.status === "done" ? "open" : best.record.status) : "done",
@@ -1328,6 +1357,7 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
         const events = await store.listRecurrenceEvents(policy.id);
         const state = calculateRecurrenceState(policy, events);
         await store.updateRecurrenceState(state);
+        if (ruleHasEnded(policy, events)) await store.updateItem(item.id, { status: "done", completedAt });
         const auditLog = await audit(store, {
           userId: input.userId,
           action: "item.complete",
@@ -1338,7 +1368,7 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
         });
         return {
           status: "applied",
-          data: { item, recurrenceState: state },
+          data: { item, recurrenceEvent, recurrenceState: state },
           eventIds: [event.id, recurrenceEvent.id],
           auditId: auditLog.id,
           messageForUser: state.nextDueAt
@@ -2204,6 +2234,106 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
   });
 
   registry.register({
+    name: "recurrence.setRule",
+    description: "Set a detailed repeating schedule for an item, keeping its completion history.",
+    metadata: {
+      sideEffect: "state_write",
+      confirmation: "low_confidence",
+      retrySafety: "safe_with_idempotency_key",
+      descriptionForModel:
+        "Use for schedules recurrence.setPolicy cannot express: a weekday pattern, a minimum gap combined with another rule, months, an end, or skipping missed dates. `rule.basis` is `completion` (counts from the last time it was done), `calendar` (fixed dates) or `target` (N times per window). Example, weekly shot at least 7 days apart: `{ \"basis\": \"completion\", \"every\": { \"count\": 7, \"unit\": \"day\" }, \"minGapDays\": 7, \"startDate\": \"2026-12-27\" }`. Example, Monday, Wednesday and Friday: `{ \"basis\": \"calendar\", \"every\": { \"count\": 1, \"unit\": \"week\" }, \"weekdays\": [\"MO\", \"WE\", \"FR\"], \"startDate\": \"2026-12-28\" }`. Never invent dosing intervals; use only what the user said."
+    },
+    inputSchema: toolEnvelopeSchema.extend({
+      userId: userIdSchema,
+      itemRef: z.string().min(1),
+      rule: scheduleRuleSchema
+    }),
+    handler: async (input) => {
+      const best = (await store.searchItems(input.userId, input.itemRef, 3))[0];
+      if (!best || best.confidence < 0.75) {
+        return { status: "needs_clarification", clarificationPrompt: "Which item should repeat on this schedule?" };
+      }
+      const previous = await store.findRecurrencePolicyForItem(best.record.id);
+      const policy = await store.upsertRecurrencePolicy({
+        ...policyFieldsForRule(input.rule),
+        userId: input.userId,
+        itemId: best.record.id,
+        status: "active",
+        metadata: asJsonObject({ ...previous?.metadata, rule: input.rule })
+      });
+      // The schedule now owns the due date. The one it replaces stays in the item's history.
+      const item = best.record.dueAt === undefined
+        ? best.record
+        : await store.updateItem(best.record.id, {
+          dueAt: null,
+          metadata: asJsonObject({ ...best.record.metadata, defaultDueAt: false })
+        });
+      const state = calculateRecurrenceState(policy, await store.listRecurrenceEvents(policy.id));
+      await store.updateRecurrenceState(state);
+      const summary = describeRule(input.rule);
+      const event = await store.addItemEvent({
+        userId: input.userId,
+        itemId: item.id,
+        eventType: "policy_changed",
+        occurredAt: nowIso(),
+        payload: asJsonObject({ rule: input.rule, previousPolicy: previous, previousDueAt: best.record.dueAt }),
+        ...(input.sourceMessageId === undefined ? {} : { sourceMessageId: input.sourceMessageId }),
+        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey })
+      });
+      const auditLog = await audit(store, {
+        userId: input.userId,
+        action: "recurrence.setRule",
+        toolName: "recurrence.setRule",
+        sourceMessageId: input.sourceMessageId,
+        request: input,
+        result: { policyId: policy.id }
+      });
+      return {
+        status: "applied",
+        data: { policy, recurrenceState: state, summary },
+        eventIds: [event.id],
+        auditId: auditLog.id,
+        messageForUser: `"${item.title}" now repeats: ${summary}.`
+      };
+    }
+  });
+
+  registry.register({
+    name: "recurrence.stop",
+    description: "Stop an item repeating. Its completion history is kept.",
+    metadata: {
+      sideEffect: "state_write",
+      confirmation: "low_confidence",
+      retrySafety: "safe_with_idempotency_key",
+      descriptionForModel: "Use when the user wants a repeating item to stop repeating but stay on the list."
+    },
+    inputSchema: toolEnvelopeSchema.extend({ userId: userIdSchema, itemRef: z.string().min(1) }),
+    handler: async (input) => {
+      const best = (await store.searchItems(input.userId, input.itemRef, 3))[0];
+      if (!best || best.confidence < 0.75) {
+        return { status: "needs_clarification", clarificationPrompt: "Which item should stop repeating?" };
+      }
+      const policy = await store.findRecurrencePolicyForItem(best.record.id);
+      if (!policy) return { status: "rejected", messageForUser: `"${best.record.title}" does not repeat.` };
+      const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...current } = policy;
+      await store.upsertRecurrencePolicy({ ...current, status: "archived" });
+      const event = await store.addItemEvent({
+        userId: input.userId,
+        itemId: best.record.id,
+        eventType: "policy_changed",
+        occurredAt: nowIso(),
+        payload: asJsonObject({ stopped: true, previousPolicy: policy })
+      });
+      return {
+        status: "applied",
+        data: { itemId: best.record.id },
+        eventIds: [event.id],
+        messageForUser: `"${best.record.title}" no longer repeats. Its history is kept.`
+      };
+    }
+  });
+
+  registry.register({
     name: "recurrence.recordEvent",
     description: "Record that a recurring thing happened, was skipped, missed, or deferred.",
     metadata: {
@@ -2267,10 +2397,15 @@ export function createCoreToolRegistry(store: RyanStore): ToolRegistry {
       const events = await store.listRecurrenceEvents(policy.id);
       const state = calculateRecurrenceState(policy, events);
       await store.updateRecurrenceState(state);
+      const rule = ruleFromPolicy(policy);
+      const finished = ruleHasEnded(policy, events);
       if (input.eventType === "completed") {
         await store.updateItem(best.record.id, {
-          starredAt: null
+          starredAt: null,
+          ...(finished ? { status: "done" as const, completedAt: occurredAt } : {})
         });
+      } else if (input.eventType === "uncompleted" && best.record.status === "done" && rule !== undefined && !finished) {
+        await store.updateItem(best.record.id, { status: "open", completedAt: null });
       }
       const auditLog = await audit(store, {
         userId: input.userId,

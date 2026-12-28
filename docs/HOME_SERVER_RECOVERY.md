@@ -4,6 +4,10 @@ This runbook covers a RyanOS outage where the Lenovo host remains reachable but
 the web client or API hangs because the Docker churn guard paused the Docker
 daemon after detecting NetworkManager/D-Bus saturation.
 
+For a completely unresponsive host without retained saturation evidence, do
+not assume the same cause or reset the guard speculatively. Preserve the prior
+boot journal and follow the hard-freeze checks below.
+
 ## Safety rules
 
 - Run read-only checks before changing host state.
@@ -21,7 +25,7 @@ From the development machine:
 
 ```bash
 curl -fsS --max-time 10 \
-  https://ryan-lenovo-desktop.taile89fa5.ts.net/api/health
+  https://your-server.example.ts.net/api/health
 ssh lenovo 'systemctl is-active NetworkManager tailscaled docker.service docker.socket'
 ssh lenovo 'cat /run/docker-churn-guard.tripped 2>/dev/null || true'
 ssh lenovo 'journalctl --since "5 minutes ago" --no-pager | tail -n 200'
@@ -60,7 +64,7 @@ in a Lenovo terminal (the sudo password stays in that terminal):
 
 ```bash
 sudo install -o root -g root -m 0755 \
-  /home/ryan/ryanos-recover-paused-docker.sh \
+  ~/ryanos-recover-paused-docker.sh \
   /usr/local/sbin/ryanos-recover-paused-docker
 recovery_unit="ryanos-safe-recovery-$(date +%Y%m%d-%H%M%S)"
 sudo systemd-run --unit="$recovery_unit" --no-block \
@@ -117,7 +121,7 @@ Verify the Tailscale URL from another machine as well:
 
 ```bash
 curl -fsS --max-time 10 \
-  https://ryan-lenovo-desktop.taile89fa5.ts.net/api/health
+  https://your-server.example.ts.net/api/health
 ```
 
 ## Rearm the guard
@@ -157,3 +161,42 @@ journalctl -u docker.service --since "24 hours ago" --no-pager | \
 
 Fix a restart loop before rearming the guard or deploying. Record the trigger,
 recovery result, and any remediation in the incident or change notes.
+
+## Hard freezes and hardware watchdog
+
+After an earlier hard freeze, the churn guard remained active and no saturation was retained. Keep the guard
+enabled; its timer status does not establish the cause of a hard freeze.
+
+The operator's explicit `modprobe iTCO_wdt` exposed a working watchdog that
+systemd armed for 120 seconds. Existing modules-load configuration was not
+sufficient at this boot; distribution modprobe files blacklist the driver.
+Use the narrowly scoped boot service instead of editing vendor blacklists.
+After staging the repository service at the path below, the operator installs:
+
+```bash
+sudo install -o root -g root -m 0644 \
+  ~/ryanos-hardware-watchdog.service \
+  /etc/systemd/system/ryanos-hardware-watchdog.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ryanos-hardware-watchdog.service
+```
+
+Acceptance checks now and after the next planned boot:
+
+```bash
+systemctl is-enabled ryanos-hardware-watchdog.service
+systemctl show ryanos-hardware-watchdog.service -p Result -p ExecMainStatus
+cat /sys/class/watchdog/watchdog0/{identity,state,timeout}
+systemctl show -p RuntimeWatchdogUSec
+sudo journalctl -b --no-pager -g 'Using hardware watchdog|Set hardware watchdog'
+systemctl is-active docker-churn-guard.timer
+curl -fsS --max-time 10 http://127.0.0.1:3100/api/health
+```
+
+Expect enabled, success/0, iTCO_wdt/active/120, two minutes, systemd ownership
+logs, an active guard, and healthy API. Missing device or ownership evidence
+means protection is not verified; inspect privileged boot logs rather than
+rebooting repeatedly. Obtain approval before any reboot. Do not intentionally
+freeze production, unload the armed driver, or open/write the watchdog device.
+An armed hardware watchdog reduces unattended downtime; it neither diagnoses
+the freeze nor guarantees recovery from every hardware failure.

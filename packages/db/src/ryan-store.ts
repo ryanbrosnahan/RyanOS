@@ -1429,17 +1429,16 @@ export class PostgresRyanStore implements RyanStore {
       resetFromCompletion: policy.resetFromCompletion,
       status: policy.status,
       metadata: policy.metadata,
+      // A new rule replaces the old one whole; a leftover gap or target would change its meaning.
+      intervalDays: policy.intervalDays ?? null,
+      minimumIntervalDays: policy.minimumIntervalDays ?? null,
+      cron: policy.cron ?? null,
+      targetCount: policy.targetCount ?? null,
+      targetWindowDays: policy.targetWindowDays ?? null,
+      preferredDays: policy.preferredDays ?? [],
+      preferredTime: policy.preferredTime ?? null,
       updatedAt: new Date()
     };
-    if (policy.intervalDays !== undefined) values.intervalDays = policy.intervalDays;
-    if (policy.minimumIntervalDays !== undefined) {
-      values.minimumIntervalDays = policy.minimumIntervalDays;
-    }
-    if (policy.cron !== undefined) values.cron = policy.cron;
-    if (policy.targetCount !== undefined) values.targetCount = policy.targetCount;
-    if (policy.targetWindowDays !== undefined) values.targetWindowDays = policy.targetWindowDays;
-    if (policy.preferredDays !== undefined) values.preferredDays = policy.preferredDays;
-    if (policy.preferredTime !== undefined) values.preferredTime = policy.preferredTime;
 
     if (existing) {
       const [row] = await this.db
@@ -3146,7 +3145,7 @@ export class PostgresRyanStore implements RyanStore {
         )
       )
       .orderBy(desc(schema.shoppingCatalogItems.lastPurchasedAt), desc(schema.shoppingCatalogItems.purchaseCount))
-      .limit(Math.min(Math.max(filters.limit ?? 50, 1), 100));
+      .limit(Math.min(Math.max(filters.limit ?? 50, 1), 2000));
     return rows.map(shoppingCatalogItemFromRow);
   }
 
@@ -3243,7 +3242,7 @@ export class PostgresRyanStore implements RyanStore {
       .from(schema.vocabularyEntries)
       .where(and(...conditions))
       .orderBy(desc(schema.vocabularyEntries.updatedAt))
-      .limit(Math.min(Math.max(filters.limit ?? 50, 1), 100));
+      .limit(Math.min(Math.max(filters.limit ?? 50, 1), 2000));
     return rows.map(vocabularyEntryFromRow);
   }
 
@@ -3299,7 +3298,7 @@ export class PostgresRyanStore implements RyanStore {
       .from(schema.vocabularyEncounters)
       .where(and(...conditions))
       .orderBy(desc(schema.vocabularyEncounters.occurredAt))
-      .limit(Math.min(Math.max(filters.limit ?? 100, 1), 200));
+      .limit(Math.min(Math.max(filters.limit ?? 100, 1), 6000));
     return rows.map(vocabularyEncounterFromRow);
   }
 

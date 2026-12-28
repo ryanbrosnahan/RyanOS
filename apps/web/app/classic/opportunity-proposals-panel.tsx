@@ -2,8 +2,8 @@
 
 import { Check, ExternalLink, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { apiFetch, apiPath } from "./api-client";
-import { MarkdownContent } from "./markdown-content";
+import { apiFetch, apiPath } from "../api-client";
+import { MarkdownContent } from "../markdown-content";
 
 type SourceLink = {
   label?: string;

@@ -86,6 +86,61 @@ afterEach(() => {
 });
 
 describe("calendar integration API", () => {
+  it("routes human event creation and AI tools to separate clients", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    const store = new InMemoryRyanStore();
+    const standard = new FakeCalendarClient();
+    const agent = new FakeCalendarClient();
+    const userId = "local-owner" as UUID;
+    const account = await store.upsertProviderAccount({ userId, provider: "google_calendar", externalAccountId: "ryan@example.com", email: "ryan@example.com", status: "active", scopes: ["calendar"], metadata: {} });
+    const calendar = await store.upsertGoogleCalendar({ userId, providerAccountId: account.id, externalCalendarId: "primary", name: "Primary", accessRole: "owner", selectedForAvailability: true, writeEnabled: true, status: "active", metadata: {} });
+    const app = buildApp({ store, calendarClient: standard, agentCalendarClient: agent });
+    try {
+      const input = { googleCalendarId: calendar.id, title: "Test", startAt: "2026-10-27T10:00:00.000Z", endAt: "2026-10-27T11:00:00.000Z", timezone: "UTC" };
+      const human = await app.inject({ method: "POST", url: "/v1/calendar/events", payload: input });
+      expect(human.statusCode).toBe(200);
+      expect(standard.created).toHaveLength(1);
+      expect(agent.created).toHaveLength(0);
+      const ai = await app.inject({ method: "POST", url: "/v1/tools/calendar.event.create/invoke", payload: { input } });
+      expect(ai.statusCode).toBe(200);
+      expect(agent.created).toHaveLength(1);
+      expect(standard.created).toHaveLength(1);
+      const tools = await app.inject({ method: "GET", url: "/v1/tools" });
+      expect(JSON.stringify(tools.json())).toContain('"confirmation":"required"');
+    } finally { await app.close(); }
+  });
+
+  it("authorizes AI Calendar separately without changing the human grant", async () => {
+    vi.stubEnv("DATABASE_URL", "");
+    const store = new InMemoryRyanStore();
+    const standard = new FakeCalendarClient();
+    const agent = new FakeCalendarClient();
+    const startStandard = vi.spyOn(standard, "startRemoteAuth");
+    const startAgent = vi.spyOn(agent, "startRemoteAuth");
+    const completeAgent = vi.spyOn(agent, "completeRemoteAuth");
+    const userId = "local-owner" as UUID;
+    const account = await store.upsertProviderAccount({ userId, provider: "google_calendar", externalAccountId: "ryan@example.com", email: "ryan@example.com", status: "active", scopes: ["calendar"], metadata: { humanConnection: true } });
+    await store.upsertProviderAccount({ userId, provider: "gmail", externalAccountId: "ryan@example.com", email: "ryan@example.com", status: "active", scopes: ["gmail"], metadata: {} });
+    const app = buildApp({ store, calendarClient: standard, agentCalendarClient: agent });
+    try {
+      const human = await app.inject({ method: "POST", url: "/v1/integrations/calendar/auth/start", payload: { email: "ryan@example.com" } });
+      expect(human.statusCode).toBe(200);
+      expect(startStandard).toHaveBeenCalledWith({ email: "ryan@example.com", includeGmail: false });
+      const ai = await app.inject({ method: "POST", url: "/v1/integrations/calendar/auth/start", payload: { email: "ryan@example.com", workflow: "agent" } });
+      expect(ai.statusCode).toBe(200);
+      expect(startAgent).toHaveBeenCalledWith({ email: "ryan@example.com", includeGmail: false });
+      const connected = await app.inject({ method: "POST", url: "/v1/integrations/calendar/auth/complete", payload: { email: "ryan@example.com", workflow: "agent", redirectUrl: "http://localhost/oauth2/callback?code=test" } });
+      expect(connected.statusCode).toBe(200);
+      expect(connected.json()).toMatchObject({ workflow: "agent", connected: true });
+      expect(completeAgent).toHaveBeenCalledTimes(1);
+      // Verify ownership before completion, even if someone skips the start step.
+      const denied = await app.inject({ method: "POST", url: "/v1/integrations/calendar/auth/complete", payload: { email: "unknown@example.com", workflow: "agent", redirectUrl: "http://localhost/oauth2/callback?code=test" } });
+      expect(denied.statusCode).toBe(409);
+      expect(completeAgent).toHaveBeenCalledTimes(1);
+      expect(await store.getProviderAccount(account.id)).toEqual(account);
+    } finally { await app.close(); }
+  });
+
   it("generates a draft and publishes owned blocks to the selected calendar", async () => {
     vi.stubEnv("DATABASE_URL", "");
     const store = new InMemoryRyanStore();

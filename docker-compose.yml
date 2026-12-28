@@ -5,7 +5,7 @@ x-node-service: &node-service
     context: .
     dockerfile: docker/node.Dockerfile
     args:
-      NODE_VERSION: 20.20.0-slim
+      NODE_VERSION: 24.24.0-bookworm-slim
       PNPM_VERSION: 10.11.0
   environment:
     CI: "true"
@@ -94,6 +94,9 @@ services:
       CI: "true"
       NODE_ENV: ${NODE_ENV:-development}
       NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-4100}
+      RYANOS_HOME_REEL_URL: ${RYANOS_HOME_REEL_URL:-}
+      RYANOS_HOME_NOISE_URL: ${RYANOS_HOME_NOISE_URL:-}
+      RYANOS_PIHOLE_URL: ${RYANOS_PIHOLE_URL:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-3100}:3000"
     volumes:

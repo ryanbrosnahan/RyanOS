@@ -100,11 +100,12 @@ object RyanOsWidgetRenderer {
 
 class RyanOsWidgetListService : RemoteViewsService() {
   override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-    RyanOsWidgetRemoteViewsFactory(applicationContext)
+    RyanOsWidgetRemoteViewsFactory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
 }
 
 private class RyanOsWidgetRemoteViewsFactory(
-  private val context: Context
+  private val context: Context,
+  private val widgetId: Int
 ) : RemoteViewsService.RemoteViewsFactory {
   private var snapshot = WidgetSnapshot()
   private var rows: List<WidgetItem> = emptyList()
@@ -116,7 +117,16 @@ private class RyanOsWidgetRemoteViewsFactory(
     snapshot = runBlocking {
       RyanOsRepository.getInstance(context).snapshotFlow.first()
     }
-    rows = sortRows(snapshot.items)
+    val mode = context.getSharedPreferences("widget_views", Context.MODE_PRIVATE).getString("view_$widgetId", "all")
+    rows = sortRows(snapshot.items.filter { item ->
+      when {
+        mode == "starred" -> item.starred
+        mode == "routine" -> item.recurrence != null
+        mode?.startsWith("area:") == true -> item.scope?.area?.id == mode.removePrefix("area:")
+        mode?.startsWith("project:") == true -> item.scope?.project?.id == mode.removePrefix("project:")
+        else -> true
+      }
+    })
     WidgetTiming.mark(
       operation = "native-list-factory",
       stage = "onDataSetChanged",
@@ -194,6 +204,9 @@ private class RyanOsWidgetRemoteViewsFactory(
         .putExtra(RyanOsWidgetActions.EXTRA_ALLOW_EARLY, item.action.allowEarly)
     )
 
+    setOnClickFillInIntent(R.id.widget_item_title, Intent()
+      .putExtra(RyanOsWidgetActions.EXTRA_WIDGET_ACTION, "open_item")
+      .putExtra(RyanOsWidgetActions.EXTRA_ITEM_ID, item.id))
     setTextViewText(
       R.id.widget_item_title,
       if (item.checked) strikethrough(item.title) else item.title

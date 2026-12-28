@@ -11,10 +11,10 @@ android {
     applicationId = "com.ryanos.android"
     minSdk = 26
     targetSdk = 37
-    versionCode = 6
-    versionName = "0.1.5"
+    versionCode = 9
+    versionName = "0.4.0"
 
-    testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    testInstrumentationRunner = "com.ryanos.android.RefreshInstrumentation"
   }
 
   buildTypes {

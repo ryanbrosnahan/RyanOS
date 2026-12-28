@@ -1,10 +1,7 @@
 # Shared content implementation verification — 2026-11-17
 
-This verification snapshot was prepared before release approval. Ryan subsequently
-approved the feature-only commit, push, deployment and live verification. The
-results below describe the tested source; they do not by themselves establish
-that deployment has completed. No AI credentials, paid calls or model installation
-are included in the release.
+Implementation is uncommitted. No production data, credentials, paid calls,
+networking, services, or deployment were changed.
 
 ## Deliverables
 
@@ -79,9 +76,10 @@ Generated test fixtures, logs and release staging remain in `/tmp` for review.
    separately discuss a paid speech API), then install/mount it in the API runtime
    and validate its real output. Local adapter code is present.
 3. **Deployment workflow:** The required `scripts/deploy-lenovo.sh` rejects
-   uncommitted work and requires its release commit to match `origin/main`. Ryan has now approved the feature-only commit/push and deployment. The release
-   must still pass local disk-space/build checks and the guarded deployment
-   workflow; this historical test report is not a live deployment receipt.
+   uncommitted work and requires its release commit to match `origin/main`. The
+   instruction to leave changes uncommitted and not push remains in effect. No
+   commit/push, script bypass, Docker image build, or production deployment was
+   attempted. A reviewed feature-only commit/release must enter that workflow.
 4. **Phone activation:** Create the intake token through the deployed authenticated
    UI, install the Shortcut manually, and verify actual Instagram Share input.
 

@@ -118,7 +118,7 @@ private class RyanOsVocabularyWidgetRemoteViewsFactory(
   private fun RemoteViews.bindRow(entry: VocabularyEntry) {
     setOnClickFillInIntent(
       R.id.vocabulary_row_root,
-      Intent().putExtra(MainActivity.EXTRA_INITIAL_SCREEN, MainActivity.SCREEN_VOCABULARY)
+      Intent().putExtra(MainActivity.EXTRA_INITIAL_SCREEN, MainActivity.SCREEN_VOCABULARY).putExtra(MainActivity.EXTRA_ITEM_ID, entry.id)
     )
     setTextViewText(R.id.vocabulary_item_term, entry.term)
     setTextColor(R.id.vocabulary_item_term, COLOR_TEXT_PRIMARY)

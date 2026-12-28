@@ -1,6 +1,6 @@
 "use client";
 
-import { TaskAdherenceReport } from "./adherence-report";
+import { TaskAdherenceReport } from "../adherence-report";
 
 import {
   Check,
@@ -14,13 +14,13 @@ import {
   Target
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { apiFetch, apiPath } from "./api-client";
+import { apiFetch, apiPath } from "../api-client";
 import {
   ItemProgressDetails,
   ItemProgressSummaryLine,
   type ItemDetailIntent,
   type ItemDetailIntentKind
-} from "./item-progress-details";
+} from "../item-progress-details";
 
 type ScopeLabel = {
   id: string;

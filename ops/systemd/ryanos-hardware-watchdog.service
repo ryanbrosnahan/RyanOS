@@ -1,0 +1,12 @@
+[Unit]
+Description=Load the verified Intel hardware watchdog for systemd
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe iTCO_wdt
+RemainAfterExit=yes
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

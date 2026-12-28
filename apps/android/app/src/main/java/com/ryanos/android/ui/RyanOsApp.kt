@@ -1,6 +1,8 @@
 package com.ryanos.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
@@ -114,6 +117,7 @@ import com.ryanos.android.data.WidgetScope
 import com.ryanos.android.data.WidgetSnapshot
 import com.ryanos.android.data.WidgetProgressNote
 import com.ryanos.android.data.clampRecurrenceLeadDays
+import com.ryanos.android.tags.LinkTagButton
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -123,6 +127,8 @@ private enum class Destination(
   val label: String,
   val icon: ImageVector
 ) {
+  TODAY(MainActivity.SCREEN_TODAY, "Today", Icons.Filled.Today),
+  MORE("more", "More", Icons.Filled.MenuBook),
   TASKS(MainActivity.SCREEN_TASKS, "Tasks", Icons.Filled.Today),
   INBOX(MainActivity.SCREEN_INBOX, "Inbox", Icons.Filled.Search),
   CALENDAR(MainActivity.SCREEN_CALENDAR, "Calendar", Icons.Filled.Event),
@@ -143,12 +149,13 @@ private enum class TaskFilter(val label: String) {
   ALL("All"),
   FOCUS("Focus"),
   DUE("Due"),
+  UPCOMING("Upcoming"),
   DONE("Done today")
 }
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
+fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?, initialItemId: String? = null, initialRequestVersion: Int = 0) {
   val navController = rememberNavController()
   val settings by viewModel.settingsFlow.collectAsState(initial = RyanOsSettings())
   val dailyPlan by viewModel.dailyPlanFlow.collectAsState(initial = DailyPlanSnapshot(configured = settings.isConfigured))
@@ -165,9 +172,9 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
   var captureOpen by remember { mutableStateOf(false) }
   var initialRefreshDone by remember { mutableStateOf(false) }
 
-  LaunchedEffect(initialScreen) {
+  LaunchedEffect(initialScreen, initialItemId, initialRequestVersion) {
     val destination = destinationForRoute(initialScreen)
-    if (destination != Destination.TASKS) {
+    if (initialScreen != null || initialRequestVersion > 0) {
       navController.navigate(destination.route) {
         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
@@ -191,23 +198,24 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
   if (captureOpen) {
     CaptureSheet(
       initialKind = captureKind,
-      busy = viewModel.busy,
+      error = viewModel.captureError,
+      busy = false,
       onDismiss = { captureOpen = false },
       onAddTask = {
         viewModel.addTask(it)
-        captureOpen = false
+        captureOpen = !viewModel.lastCaptureSaved
       },
       onAddShopping = { name, category, quantity ->
         viewModel.addShoppingItem(name, category, quantity)
-        captureOpen = false
+        captureOpen = !viewModel.lastCaptureSaved
       },
       onAddVocabulary = { term, languageCode, category, context ->
         viewModel.addVocabularyEntry(term, languageCode, category, context)
-        captureOpen = false
+        captureOpen = !viewModel.lastCaptureSaved
       },
       onSendChat = {
         viewModel.sendChat(it)
-        captureOpen = false
+        captureOpen = !viewModel.lastCaptureSaved
         navController.navigate(Destination.CHAT.route) {
           launchSingleTop = true
         }
@@ -297,13 +305,37 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
       ) { padding ->
         NavHost(
           navController = navController,
-          startDestination = Destination.TASKS.route,
+          startDestination = destinationForRoute(initialScreen).route,
           modifier = Modifier
             .fillMaxSize()
             .padding(padding)
         ) {
+          composable(Destination.MORE.route) {
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              item { QuickLinksSection() }
+              item { CaptureOutboxSection() }
+              item { WidgetViewsSection(todoSnapshot) }
+              items(listOf(Destination.SHOPPING, Destination.VOCABULARY, Destination.CHAT, Destination.SETTINGS)) { destination ->
+                OutlinedButton(onClick = { navController.navigate(destination.route) }, modifier = Modifier.fillMaxWidth()) {
+                  Text(destination.label)
+                }
+              }
+            }
+          }
+          composable(Destination.TODAY.route) {
+            TodayScreen(
+              plan = dailyPlan, todoSnapshot = todoSnapshot, statusText = viewModel.statusText,
+              busy = viewModel.busy, onRefresh = viewModel::refreshTasks,
+              onToggle = { viewModel.toggleFocusItem(it, dailyPlan.date) },
+              onToggleDay = viewModel::toggleFocusItem, onToggleStar = viewModel::toggleStar,
+              onDelete = viewModel::deleteTask, onAddTask = { openCapture(CaptureKind.TASK) },
+              onOpenSettings = { navController.navigate(Destination.SETTINGS.route) }
+            )
+          }
           composable(Destination.TASKS.route) {
+            androidx.compose.runtime.key(initialRequestVersion) {
             TasksScreen(
+              initialItemId = initialItemId,
               plan = dailyPlan,
               tasks = taskList,
               todoSnapshot = todoSnapshot,
@@ -332,6 +364,7 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
                 }
               }
             )
+            }
           }
           composable(Destination.INBOX.route) {
             InboxScreen(
@@ -351,11 +384,13 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
           }
           composable(Destination.CALENDAR.route) {
             CalendarScreen(
+              initialItemId = initialItemId,
               snapshot = calendarSnapshot,
               busy = viewModel.busy,
               statusText = viewModel.statusText,
               onRefresh = viewModel::refreshCalendar,
               onGenerate = viewModel::generateCalendarPlan,
+              onSelectDate = viewModel::selectCalendarDate,
               onPublish = viewModel::publishCalendarPlan,
               onOpenSettings = {
                 navController.navigate(Destination.SETTINGS.route) {
@@ -365,7 +400,9 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
             )
           }
           composable(Destination.SHOPPING.route) {
+            androidx.compose.runtime.key(initialRequestVersion) {
             ShoppingScreen(
+              initialItemId = initialItemId,
               snapshot = shoppingSnapshot,
               busy = viewModel.busy,
               statusText = viewModel.statusText,
@@ -375,9 +412,12 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
               onEdit = viewModel::editShoppingItem,
               onSetStaple = viewModel::setShoppingStaple
             )
+            }
           }
           composable(Destination.VOCABULARY.route) {
+            androidx.compose.runtime.key(initialRequestVersion) {
             VocabularyScreen(
+              initialItemId = initialItemId,
               snapshot = vocabularySnapshot,
               busy = viewModel.busy,
               statusText = viewModel.statusText,
@@ -385,6 +425,7 @@ fun RyanOsApp(viewModel: RyanOsViewModel, initialScreen: String?) {
               onAdd = viewModel::addVocabularyEntry,
               onEdit = viewModel::editVocabularyEntry
             )
+            }
           }
           composable(Destination.CHAT.route) {
             ChatScreen(
@@ -422,7 +463,7 @@ private fun RyanOsNavigationBar(
   onNavigate: (Destination) -> Unit
 ) {
   NavigationBar {
-    Destination.entries.filterNot { it == Destination.SETTINGS }.forEach { destination ->
+    listOf(Destination.TODAY, Destination.TASKS, Destination.CALENDAR, Destination.INBOX, Destination.MORE).forEach { destination ->
       NavigationBarItem(
         selected = destination == currentDestination,
         onClick = { onNavigate(destination) },
@@ -453,16 +494,18 @@ private fun RyanOsNavigationRail(
 
 @Composable
 private fun CalendarScreen(
+  initialItemId: String? = null,
   snapshot: CalendarSnapshot,
   busy: Boolean,
   statusText: String,
   onRefresh: () -> Unit,
   onGenerate: () -> Unit,
+  onSelectDate: (String) -> Unit,
   onPublish: () -> Unit,
   onOpenSettings: () -> Unit
 ) {
   var confirmPublish by remember { mutableStateOf(false) }
-  val agenda = (snapshot.events + snapshot.blocks).sortedBy { it.startAt }
+  val agenda = (snapshot.events + snapshot.blocks).sortedBy { it.startAt }.sortedBy { if (it.id == initialItemId) 0 else 1 }
 
   if (confirmPublish) {
     AlertDialog(
@@ -494,6 +537,14 @@ private fun CalendarScreen(
     verticalArrangement = Arrangement.spacedBy(12.dp)
   ) {
     item {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val selected = runCatching { java.time.LocalDate.parse(snapshot.date) }.getOrDefault(java.time.LocalDate.now())
+        OutlinedButton(enabled = !busy, onClick = { onSelectDate(selected.minusDays(1).toString()) }) { Text("Previous") }
+        OutlinedButton(enabled = !busy, onClick = { onSelectDate(java.time.LocalDate.now().toString()) }) { Text("Today") }
+        OutlinedButton(enabled = !busy, onClick = { onSelectDate(selected.plusDays(1).toString()) }) { Text("Next") }
+      }
+    }
+    item {
       HeaderActions(
         title = snapshot.date.ifBlank { "Calendar" },
         subtitle = syncSubtitle(snapshot.lastSyncedAt, snapshot.error),
@@ -518,6 +569,8 @@ private fun CalendarScreen(
       }
     }
     if (snapshot.configured && snapshot.enabled) {
+      item { CalendarEditor(snapshot, onRefresh) }
+      item { CalendarRulesEditor(snapshot.writableCalendars) }
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -658,6 +711,7 @@ private fun CalendarAgendaCard(entry: CalendarAgendaEntry) {
 
 @Composable
 private fun TasksScreen(
+  initialItemId: String? = null,
   plan: DailyPlanSnapshot,
   tasks: TaskListSnapshot,
   todoSnapshot: WidgetSnapshot,
@@ -685,6 +739,9 @@ private fun TasksScreen(
   var deleteItem by remember { mutableStateOf<FocusItem?>(null) }
   var expandedItemIds by remember { mutableStateOf(setOf<String>()) }
   var filter by remember { mutableStateOf(TaskFilter.ALL) }
+  var search by remember { mutableStateOf("") }
+  var scopeFilter by remember { mutableStateOf("") }
+  var scopeMenu by remember { mutableStateOf(false) }
 
   deleteItem?.let { item ->
     AlertDialog(
@@ -716,12 +773,28 @@ private fun TasksScreen(
     )
   }
 
-  val allItems = tasks.items.ifEmpty { plan.items }
+  LaunchedEffect(initialItemId) {
+    if (initialItemId != null) {
+      expandedItemIds = expandedItemIds + initialItemId
+      onLoadDetails(initialItemId)
+    }
+  }
+  val allItems = (tasks.items.ifEmpty { plan.items } + listOfNotNull(initialItemId?.let { detailsByItemId[it]?.item })).distinctBy { it.id }.sortedBy { if (it.id == initialItemId) 0 else 1 }.filter { item ->
+    (scopeFilter.isBlank() || scopeFilter == item.scope?.area?.name || scopeFilter == item.scope?.project?.name) &&
+    (search.isBlank() || listOfNotNull(item.title, item.scope?.area?.name, item.scope?.project?.name).any { it.contains(search, ignoreCase = true) })
+  }
   val focusIds = plan.starredItems.map { it.id }.toSet()
   val visibleItems = when (filter) {
     TaskFilter.ALL -> allItems
     TaskFilter.FOCUS -> allItems.filter { it.starred || focusIds.contains(it.id) }
-    TaskFilter.DUE -> allItems.filter { it.dueAt != null || it.recurrence != null }
+    TaskFilter.DUE -> allItems.filter { item ->
+      val today = plan.date.ifBlank { tasks.date }
+      val dueDay = item.dueAt?.let { value ->
+        runCatching { java.time.Instant.parse(value).atZone(ZoneId.of(plan.timezone)).toLocalDate().toString() }.getOrDefault(value.take(10))
+      }
+      (dueDay != null && dueDay <= today && item.status != "done") || plan.dueItems.any { it.id == item.id }
+    }
+    TaskFilter.UPCOMING -> allItems.filter { it.dueAt?.take(10)?.let { date -> date > plan.date.ifBlank { tasks.date } } == true && it.status != "done" }
     TaskFilter.DONE -> allItems.filter { it.status == "done" || it.completion.completedToday }
   }
 
@@ -749,9 +822,18 @@ private fun TasksScreen(
         onOpenSettings = onOpenSettings
       )
     }
+    item { OutlinedTextField(value = search, onValueChange = { search = it }, label = { Text("Search tasks, areas, projects") }, modifier = Modifier.fillMaxWidth()) }
+    item {
+      TextButton(onClick = { scopeMenu = true }) { Text(scopeFilter.ifBlank { "All areas and projects" }) }
+      androidx.compose.material3.DropdownMenu(expanded = scopeMenu, onDismissRequest = { scopeMenu = false }) {
+        (listOf("") + tasks.items.flatMap { listOfNotNull(it.scope?.area?.name, it.scope?.project?.name) }.distinct().sorted()).forEach { value ->
+          androidx.compose.material3.DropdownMenuItem(text = { Text(value.ifBlank { "All areas and projects" }) }, onClick = { scopeFilter = value; scopeMenu = false })
+        }
+      }
+    }
     if (tasks.configured || plan.configured) {
       item {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           TaskFilter.entries.forEach { candidate ->
             FilterChip(
               selected = filter == candidate,
@@ -881,6 +963,8 @@ private fun TodayScreen(
         onOpenSettings = onOpenSettings
       )
     }
+    item { QuickLinksSection() }
+              item { CaptureOutboxSection() }
     if (plan.configured) {
       val focusItems = plan.starredItems
       item {
@@ -1502,6 +1586,9 @@ private fun FocusItemRow(
         Text(if (expanded) "Hide details" else "Details")
       }
       if (expanded) {
+        TaskControls(item)
+        LinkTagButton(itemId = item.id, title = item.title)
+        if (item.recurrence != null) AdherenceReport(item.id)
         TaskDetailsContent(
           item = item,
           details = details,
@@ -1869,6 +1956,7 @@ private fun WidgetPreviewCard(todoSnapshot: WidgetSnapshot, onAddTask: () -> Uni
 
 @Composable
 private fun ShoppingScreen(
+  initialItemId: String? = null,
   snapshot: ShoppingSnapshot,
   busy: Boolean,
   statusText: String,
@@ -1883,6 +1971,10 @@ private fun ShoppingScreen(
   var quantity by remember { mutableStateOf("") }
   var category by remember { mutableStateOf("") }
   var editItem by remember { mutableStateOf<ShoppingItem?>(null) }
+  var linkHandled by remember(initialItemId) { mutableStateOf(false) }
+  LaunchedEffect(initialItemId, snapshot.items) {
+    if (!linkHandled && initialItemId != null) snapshot.items.firstOrNull { it.id == initialItemId }?.let { editItem = it; linkHandled = true }
+  }
   val openItems = snapshot.items
     .filterNot { it.checked }
     .sortedWith(compareByDescending<ShoppingItem> { it.staple }.thenBy { it.name.lowercase() })
@@ -1925,7 +2017,7 @@ private fun ShoppingScreen(
         quantity = quantity,
         category = category,
         categories = categories,
-        busy = busy,
+        busy = false,
         onNameChange = { name = it },
         onQuantityChange = { quantity = it },
         onCategoryChange = { category = it },
@@ -2132,6 +2224,7 @@ private fun ShoppingItemRow(
 
 @Composable
 private fun VocabularyScreen(
+  initialItemId: String? = null,
   snapshot: VocabularySnapshot,
   busy: Boolean,
   statusText: String,
@@ -2147,6 +2240,10 @@ private fun VocabularyScreen(
   var query by remember { mutableStateOf("") }
   var filterCategory by remember { mutableStateOf("") }
   var selectedEntry by remember { mutableStateOf<VocabularyEntry?>(null) }
+  var linkHandled by remember(initialItemId) { mutableStateOf(false) }
+  LaunchedEffect(initialItemId, snapshot.entries) {
+    if (!linkHandled && initialItemId != null) snapshot.entries.firstOrNull { it.id == initialItemId }?.let { selectedEntry = it; linkHandled = true }
+  }
   val filtered = snapshot.entries.filter { entry ->
     val matchesQuery = query.isBlank() ||
       entry.term.contains(query, ignoreCase = true) ||
@@ -2462,6 +2559,9 @@ private fun SettingsScreen(
       StatusBanner(true, null, statusText, "")
     }
     item {
+      SettingsCard(title = "Phone reminders", icon = Icons.Filled.Notifications) { ReminderSettings() }
+    }
+    item {
       SettingsCard(title = "Connection", icon = Icons.Filled.Home) {
         OutlinedTextField(
           value = apiBaseUrl,
@@ -2638,6 +2738,7 @@ private fun SettingsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 private fun CaptureSheet(
   initialKind: CaptureKind,
+  error: String? = null,
   busy: Boolean,
   onDismiss: () -> Unit,
   onAddTask: (String) -> Unit,
@@ -2674,6 +2775,7 @@ private fun CaptureSheet(
           )
         }
       }
+      error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
       when (kind) {
         CaptureKind.TASK -> {
           OutlinedTextField(primary, { primary = it }, Modifier.fillMaxWidth(), label = { Text("Task") })
@@ -3035,7 +3137,7 @@ private fun ScopeChips(scope: WidgetScope?) {
 }
 
 private fun destinationForRoute(route: String?): Destination =
-  Destination.entries.firstOrNull { it.route == route } ?: Destination.TASKS
+  Destination.entries.firstOrNull { it.route == route } ?: Destination.TODAY
 
 private fun captureKindFor(destination: Destination): CaptureKind =
   when (destination) {

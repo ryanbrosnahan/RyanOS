@@ -1,0 +1,14 @@
+[Unit]
+Description=Back up the RyanOS database and test that it restores
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/ryanos/backup.env
+ExecStart=/bin/bash /opt/ryanos/scripts/ryanos-backup.sh
+TimeoutStartSec=30min
+Nice=15
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ryanos-backup
+NoNewPrivileges=true

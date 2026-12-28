@@ -31,7 +31,10 @@ A functional `WhisperCppTranscriber` adapter is implemented and mock tested. It
 runs a configured absolute `whisper-cli` binary with a configured local model,
 fixed arguments, two threads, a 90-second timeout and bounded WAV/JSON; millisecond
 offsets become validated timestamped segments. Temp audio/output is removed.
-Enable only after a model/runtime choice is approved, installed in the API runtime,
+The server image now carries whisper.cpp 1.7.5 and its `base.en` model (about 145 MB,
+both checked against published checksums), and `docker-compose.server.yml` points the API at them.
+They also power "Speak a list". Recordings stay on the server and are deleted after use.
+Earlier notes, from before the image carried them: enable only after a model/runtime choice is approved, installed in the API runtime,
 and smoke-tested, by setting `RYANOS_SHARED_WHISPER_COMMAND` and
 `RYANOS_SHARED_WHISPER_MODEL`. No package/model was installed. Read-only Lenovo
 checks found Codex 0.137.0 and FFmpeg/ffprobe, but no whisper/whisper-cli/faster-whisper
@@ -73,7 +76,7 @@ Owner session routes:
 - `DELETE /v1/shared/tokens`: revoke it. Tokens expire after 90 days.
 - `GET /v1/shared?offset=0`: 50 newest links (frames omitted).
 - `GET /v1/shared/:id`: owned detail including retained evidence.
-- `POST /v1/shared`: `{ "url": "https://www.instagram.com/reel/DfyuklPvzI5/" }`.
+- `POST /v1/shared`: `{ "url": "https://www.instagram.com/reel/AbCdEfGh123/" }`.
 - `POST /v1/shared/:id/retry`: explicit retry, one-minute cooldown, at most five
   manual retries per link. Does not clear evidence/manual notes/review state.
 - `PATCH /v1/shared/:id`: `{ "manual": { "caption": "...", "transcript": "...",
@@ -87,7 +90,7 @@ POST /v1/shared/intake
 Authorization: Bearer YOUR_INTAKE_TOKEN
 Content-Type: application/json
 
-{"url":"https://www.instagram.com/reel/DfyuklPvzI5/?igsh=tracking"}
+{"url":"https://www.instagram.com/reel/AbCdEfGh123/?igsh=tracking"}
 ```
 
 A valid submission returns HTTP 202 with `id`, canonical `url`, and current
@@ -163,8 +166,7 @@ about their actual content.
 ## Lenovo release / activation
 
 1. Do **not** deploy this dirty checkout wholesale. It includes pending OAuth
-   separation documented in `OAUTH_AI_CUTOVER_2026-10-27.md`, which has unmet grant
-   requirements. Prepare a feature-only release from the deployed baseline,
+   separation, which needs its own Google sign-ins first. Prepare a feature-only release from the deployed baseline,
    preserving unrelated changes, and validate that exact release.
 2. Follow `HOME_SERVER_RECOVERY.md` and the existing deployment procedure. Build
    images locally, never on Lenovo. The app Dockerfile now includes FFmpeg/ffprobe.

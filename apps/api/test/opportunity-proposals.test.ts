@@ -11,7 +11,7 @@ function sidecar() {
     automationId: "court-nox-rfp-search",
     projectSlug: "court-nox",
     runAt: "2026-06-24T14:03:58Z",
-    reportPath: "/Users/ryan/Projects/active/NoxJury/docs/rfp-auto-search.md",
+    reportPath: "/path/to/project/docs/rfp-auto-search.md",
     candidates: [
       {
         title: "James City County Commonwealth Attorney Case Management Software",

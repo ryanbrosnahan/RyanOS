@@ -2,6 +2,34 @@ import { describe, expect, it } from "vitest";
 import { GogGmailClient, type GogRunner } from "../src/gog-gmail.js";
 
 describe("GogGmailClient", () => {
+  it("keeps every operation in the explicitly selected OAuth store", async () => {
+    const calls: string[][] = [];
+    const client = new GogGmailClient({
+      oauth: { clientName: "isolated", configHome: "/tmp/ryanos-isolated-test" },
+      env: { GOG_CLIENT: "wrong", GOG_ACCESS_TOKEN: "must-not-be-used" },
+      runner: async (args, options) => {
+        calls.push(args);
+        expect(options.env.XDG_CONFIG_HOME).toBe("/tmp/ryanos-isolated-test");
+        expect(options.env.GOG_CLIENT).toBe("isolated");
+        expect(options.env.GOG_ACCESS_TOKEN).toBeUndefined();
+        return { exitCode: 0, stderr: "", stdout: JSON.stringify({
+          authUrl: "https://accounts.google.com/o/oauth2/auth?client_id=test",
+          id: "one", summary: "Test",
+          start: { dateTime: "2026-10-27T10:00:00Z" }, end: { dateTime: "2026-10-27T11:00:00Z" }
+        }) };
+      }
+    });
+    await client.doctor();
+    await client.listAccounts();
+    await client.startRemoteAuth({ email: "same@example.com" });
+    await client.completeRemoteAuth({ email: "same@example.com", redirectUrl: "http://localhost/oauth2/callback?code=test" });
+    await client.searchMessages({ accountEmail: "same@example.com", query: "in:inbox", max: 1 });
+    await client.getMessage({ accountEmail: "same@example.com", messageId: "one" });
+    await client.getThread({ accountEmail: "same@example.com", threadId: "one" });
+    expect(calls.length).toBeGreaterThan(5);
+    for (const args of calls) expect(args.slice(0, 2)).toEqual(["--client", "isolated"]);
+  });
+
   it("constructs Gmail search and get commands with no-send guard", async () => {
     const calls: string[][] = [];
     const runner: GogRunner = async (args) => {
@@ -136,7 +164,7 @@ describe("GogGmailClient", () => {
     const client = new GogGmailClient({ runner });
 
     await expect(client.startRemoteAuth({ email: "chrissy@example.com" })).resolves.toMatchObject({
-      authUrl: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
+      authUrl: "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&include_granted_scopes=false"
     });
     await expect(
       client.completeRemoteAuth({

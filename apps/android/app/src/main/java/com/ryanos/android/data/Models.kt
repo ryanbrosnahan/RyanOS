@@ -2,6 +2,25 @@ package com.ryanos.android.data
 
 import java.time.ZoneId
 
+/** One reminder to show at [at], for the task as it stands on [date]. */
+data class PhoneReminder(
+  val key: String,
+  val itemId: String,
+  val title: String,
+  val date: String,
+  val at: String
+)
+
+/** What the server did when a tag was tapped: done, already done, or too early and not saved. */
+data class TagTap(
+  val status: String,
+  val itemId: String,
+  val title: String,
+  val date: String
+)
+
+data class PhoneTag(val id: String, val token: String)
+
 data class RyanOsSettings(
   val apiBaseUrl: String = "",
   val userId: String = "local-owner",
@@ -222,7 +241,10 @@ data class TaskListSnapshot(
   val items: List<FocusItem> = emptyList()
 )
 
+data class CalendarChoice(val id: String, val name: String)
+
 data class CalendarSnapshot(
+  val writableCalendars: List<CalendarChoice> = emptyList(),
   val configured: Boolean = false,
   val enabled: Boolean = false,
   val readOnly: Boolean = false,

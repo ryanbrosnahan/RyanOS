@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { accountsForGogOAuth, prepareGogOAuth, withoutEarlierGrants, type GogOAuthContext } from "./gog-oauth.js";
 import type { GogCommandResult, GogRunner } from "./gog-gmail.js";
 
 export type GogCalendarAccount = {
@@ -40,6 +41,7 @@ export type GogCalendarEvent = {
 };
 
 export type GogCalendarClientOptions = {
+  oauth?: GogOAuthContext;
   command?: string;
   runner?: GogRunner;
   env?: NodeJS.ProcessEnv;
@@ -277,8 +279,10 @@ export class GogCalendarClient {
   private readonly runner: GogRunner;
   private readonly env: NodeJS.ProcessEnv;
   private readonly timeoutMs: number;
+  private readonly oauth: GogOAuthContext | undefined;
 
   constructor(options: GogCalendarClientOptions = {}) {
+    this.oauth = options.oauth;
     this.command = options.command ?? "gog";
     this.runner = options.runner ?? defaultRunner;
     this.env = options.env ?? process.env;
@@ -286,9 +290,10 @@ export class GogCalendarClient {
   }
 
   private async run(args: string[], timeoutMs = this.timeoutMs): Promise<unknown> {
-    const result = await this.runner(args, {
+    const prepared = await prepareGogOAuth(args, { ...process.env, ...this.env }, this.oauth);
+    const result = await this.runner(prepared.args, {
       command: this.command,
-      env: { ...process.env, ...this.env },
+      env: prepared.env,
       timeoutMs
     });
     ensureSuccess(result, args.join(" "));
@@ -297,7 +302,7 @@ export class GogCalendarClient {
 
   async listAccounts(): Promise<GogCalendarAccount[]> {
     const payload = await this.run(["auth", "list", "--check", "--json"], 30_000);
-    return arrayPayload(payload, ["accounts", "items", "results"])
+    return accountsForGogOAuth(arrayPayload(payload, ["accounts", "items", "results"]), this.oauth)
       .map(accountFromUnknown)
       .filter((account): account is GogCalendarAccount => account !== undefined);
   }
@@ -310,7 +315,7 @@ export class GogCalendarClient {
     const payload = await this.run(args, 30_000);
     const authUrl = findUrl(payload);
     if (!authUrl) throw new Error("gog remote auth did not return an authorization URL.");
-    return { authUrl };
+    return { authUrl: withoutEarlierGrants(authUrl) };
   }
 
   async completeRemoteAuth(input: {

@@ -21,6 +21,7 @@ import com.ryanos.android.widget.RyanOsShoppingWidgetRenderer
 import com.ryanos.android.widget.RyanOsVocabularyWidgetRenderer
 import com.ryanos.android.widget.RyanOsWidgetRenderer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 
 class RyanOsViewModel(application: Application) : AndroidViewModel(application) {
   private val appContext = application.applicationContext
@@ -54,7 +55,9 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun refreshInitial() {
+    com.ryanos.android.data.CaptureOutbox.get(appContext).schedule()
     launchWork("Refreshing") {
+      repository.resolveAccountIdentity()
       repository.refreshDailyPlan()
       repository.refreshTaskList()
       repository.refresh()
@@ -62,7 +65,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
       repository.refreshVocabulary()
       repository.refreshMessages()
       repository.refreshInbox()
-      calendarSnapshot = repository.refreshCalendar()
+      calendarSnapshot = repository.refreshCalendar(calendarSnapshot.date.takeIf { it.isNotBlank() })
       updateWidgets()
       statusText = "Refreshed"
     }
@@ -95,16 +98,24 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  var captureError by mutableStateOf<String?>(null)
+    private set
+  var lastCaptureSaved = false
+    private set
+  private fun capture(kind: String, payload: org.json.JSONObject) {
+    lastCaptureSaved = false
+    captureError = null
+    runCatching {
+      val settings = kotlinx.coroutines.runBlocking { repository.settingsFlow.first() }
+      com.ryanos.android.data.CaptureOutbox.get(appContext).add(settings, kind, payload)
+    }.onSuccess { lastCaptureSaved = true; statusText = "Saved on device · queued to send" }
+      .onFailure { captureError = it.message ?: "Could not save capture"; statusText = captureError.orEmpty() }
+  }
+
   fun addTask(title: String) {
     val cleanTitle = title.trim()
     if (cleanTitle.isBlank()) return
-    launchWork("Adding task") {
-      repository.createItemAndRefreshToday(cleanTitle)
-      repository.refreshTaskList()
-      repository.refresh()
-      updateWidgets()
-      statusText = "Task added"
-    }
+    capture("task", org.json.JSONObject().put("title", cleanTitle).put("kind", "task").put("priority", "normal"))
   }
 
   fun toggleFocusItem(item: FocusItem, date: String? = null) {
@@ -118,7 +129,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
         repository.refresh()
       }
       updateWidgets()
-      statusText = if (targetCompleted) "Marked done" else "Restored"
+      statusText = if (!sent) "Saved on device · waiting to sync" else if (targetCompleted) "Marked done" else "Restored"
     }
   }
 
@@ -132,7 +143,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
         repository.refresh()
       }
       updateWidgets()
-      statusText = if (completed) "Day marked done" else "Day restored"
+      statusText = if (!sent) "Saved on device · waiting to sync" else if (completed) "Day marked done" else "Day restored"
     }
   }
 
@@ -164,11 +175,10 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   fun addShoppingItem(name: String, category: String?, quantity: String?) {
     val cleanName = name.trim()
     if (cleanName.isBlank()) return
-    launchWork("Adding shopping item") {
-      repository.createShoppingItem(cleanName, category, quantity)
-      updateWidgets()
-      statusText = "Shopping item added"
-    }
+    capture("shopping", org.json.JSONObject().put("name", cleanName).apply {
+      category?.takeIf { it.isNotBlank() }?.let { put("category", it) }
+      quantity?.takeIf { it.isNotBlank() }?.let { put("quantity", it) }
+    })
   }
 
   fun toggleShoppingItem(item: ShoppingItem) {
@@ -178,8 +188,9 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
       updateWidgets()
       val sent = repository.sendShoppingToggle(item.id, targetChecked)
       if (sent) repository.refreshShopping()
+      else com.ryanos.android.widget.ShoppingWidgetSyncScheduler.enqueueToggle(appContext, item.id, targetChecked)
       updateWidgets()
-      statusText = if (targetChecked) "Marked bought" else "Shopping item restored"
+      statusText = if (!sent) "Saved on device · waiting to sync" else if (targetChecked) "Marked bought" else "Shopping item restored"
     }
   }
 
@@ -202,11 +213,10 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   fun addVocabularyEntry(term: String, languageCode: String?, category: String?, context: String?) {
     val cleanTerm = term.trim()
     if (cleanTerm.isBlank()) return
-    launchWork("Adding vocabulary") {
-      repository.createVocabularyEntry(cleanTerm, languageCode, category, context)
-      updateWidgets()
-      statusText = "Vocabulary entry added"
-    }
+    capture("word", org.json.JSONObject().put("term", cleanTerm).put("languageCode", languageCode ?: "en").apply {
+      category?.takeIf { it.isNotBlank() }?.let { put("category", it) }
+      context?.takeIf { it.isNotBlank() }?.let { put("context", it) }
+    })
   }
 
   fun editVocabularyEntry(entryId: String, patch: VocabularyEntryPatch) {
@@ -247,16 +257,23 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun selectCalendarDate(date: String) {
+    launchWork("Loading calendar") {
+      calendarSnapshot = repository.refreshCalendar(date)
+      statusText = calendarSnapshot.error ?: "Calendar refreshed"
+    }
+  }
+
   fun refreshCalendar() {
     launchWork("Refreshing calendar") {
-      calendarSnapshot = repository.refreshCalendar()
+      calendarSnapshot = repository.refreshCalendar(calendarSnapshot.date.takeIf { it.isNotBlank() })
       statusText = calendarSnapshot.error ?: "Calendar refreshed"
     }
   }
 
   fun generateCalendarPlan() {
     launchWork("Building day") {
-      calendarSnapshot = repository.generateCalendarPlan()
+      calendarSnapshot = repository.generateCalendarPlan(calendarSnapshot.date.takeIf { it.isNotBlank() })
       statusText = calendarSnapshot.error ?: "Draft schedule ready"
     }
   }
@@ -264,7 +281,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   fun publishCalendarPlan() {
     val planId = calendarSnapshot.planId ?: return
     launchWork("Publishing schedule") {
-      calendarSnapshot = repository.publishCalendarPlan(planId)
+      calendarSnapshot = repository.publishCalendarPlan(planId, calendarSnapshot.date.takeIf { it.isNotBlank() })
       statusText = calendarSnapshot.error ?: "Schedule published"
     }
   }
@@ -416,17 +433,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   fun sendChat(text: String) {
     val cleanText = text.trim()
     if (cleanText.isBlank()) return
-    launchWork("Sending") {
-      repository.sendChatMessage(cleanText)
-      repository.refreshDailyPlan()
-      repository.refreshTaskList()
-      repository.refresh()
-      repository.refreshShopping()
-      repository.refreshVocabulary()
-      repository.refreshInbox()
-      updateWidgets()
-      statusText = "Message sent"
-    }
+    capture("chat", org.json.JSONObject().put("text", cleanText))
   }
 
   fun saveSettings(settings: RyanOsSettings) {
@@ -439,7 +446,7 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
       repository.refreshVocabulary()
       repository.refreshMessages()
       repository.refreshInbox()
-      calendarSnapshot = repository.refreshCalendar()
+      calendarSnapshot = repository.refreshCalendar(calendarSnapshot.date.takeIf { it.isNotBlank() })
       updateWidgets()
       statusText = "Settings saved"
     }
@@ -456,8 +463,9 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
       repository.refreshVocabulary()
       repository.refreshMessages()
       repository.refreshInbox()
-      calendarSnapshot = repository.refreshCalendar()
+      calendarSnapshot = repository.refreshCalendar(calendarSnapshot.date.takeIf { it.isNotBlank() })
       updateWidgets()
+      com.ryanos.android.data.CaptureOutbox.get(appContext).schedule()
       statusText = "Signed in"
     }
   }
@@ -513,6 +521,10 @@ class RyanOsViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   private fun updateWidgets() {
+    androidx.work.WorkManager.getInstance(appContext).enqueueUniqueWork(
+      "overview-widgets", androidx.work.ExistingWorkPolicy.REPLACE,
+      androidx.work.OneTimeWorkRequestBuilder<com.ryanos.android.widget.OverviewWidgetWorker>().build()
+    )
     RyanOsWidgetRenderer.updateAll(appContext)
     RyanOsShoppingWidgetRenderer.updateAll(appContext)
     RyanOsVocabularyWidgetRenderer.updateAll(appContext)

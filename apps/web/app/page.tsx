@@ -1,12 +1,5 @@
-import { AuthGate } from "./auth-gate";
-import { HomeDashboard } from "./home-dashboard";
+import { Today } from "./today";
 
 export default function Home() {
-  return (
-    <AuthGate>
-      <main className="min-h-screen">
-        <HomeDashboard />
-      </main>
-    </AuthGate>
-  );
+  return <Today />;
 }

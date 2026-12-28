@@ -79,11 +79,13 @@ function messageToTurn(message: StoredMessage): ChatTurn {
 
 type ChatPanelProps = {
   variant?: "embedded" | "overlay";
+  /** Text to start with, from the search box. */
+  draft?: string;
 };
 
-export function ChatPanel({ variant = "embedded" }: ChatPanelProps = {}) {
+export function ChatPanel({ variant = "embedded", draft = "" }: ChatPanelProps = {}) {
   const overlay = variant === "overlay";
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(draft);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);

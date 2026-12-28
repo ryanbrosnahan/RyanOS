@@ -147,6 +147,7 @@ private class RyanOsShoppingWidgetRemoteViewsFactory(
         .putExtra(RyanOsWidgetActions.EXTRA_COMPLETED, !item.checked)
     )
 
+    setOnClickFillInIntent(R.id.shopping_item_title, Intent().putExtra(RyanOsWidgetActions.EXTRA_WIDGET_ACTION, "open_item").putExtra(RyanOsWidgetActions.EXTRA_ITEM_ID, item.id))
     setTextViewText(
       R.id.shopping_item_title,
       if (item.checked) strikethrough(item.name) else item.name

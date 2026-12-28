@@ -82,20 +82,57 @@ independent project; it does not require OpenClaw.
   encrypted integration credentials, self-hosted authentication, and an Admin
   workspace for connection setup, health diagnostics, and AI smoke tests.
 
+## Home Modules
+
+Home Reel and Home Noise are independently deployed, self-hosted companion
+modules linked from the RyanOS dashboard. Their application code and services
+live separately from this repository.
+
+### Home Reel — recording library
+
+Browse recorded camera clips by calendar date and camera, scrub a shared
+timeline, play or download a recording, and keep selected clips outside the
+rotating recording library. Recording rules can link motion events between
+cameras; per-camera encoding settings control browser compatibility. This is
+an event-recording viewer, not a live camera feed.
+
+![Home Reel recording calendar, player, camera filters, and timeline with synthetic demo clips](./docs/screenshots/home-reel.jpg)
+
+*The running Home Reel interface with synthetic test video, fictional camera
+labels, and a demo household label. No household footage is shown.*
+
+### Home Noise — sound generator and mixer
+
+Generate layered noise, airflow, rain textures, and hum locally. Start from a
+saved preset or shape individual layers with filters, EQ, and gentle movement.
+The bedside player includes volume, sleep timers, and fade-out controls; the
+mixer supports A/B previews and saved mixes. Play on the current device or use
+locally discovered Google Cast speakers and groups, with server-run routines.
+
+![Home Noise bedside player with preset selection, volume, sleep timer, and favorites](./docs/screenshots/home-noise-bedside.jpg)
+
+*Bedside controls with the default Orbital Cabin preset and local-device output.*
+
+![Home Noise mixer with sound layers, frequency shaping, A/B comparison, and speaker controls](./docs/screenshots/home-noise-mixer.jpg)
+
+*The mixer with default sound layers and frequency controls. No personal speaker
+names, schedules, or playback history are shown.*
+
+Both modules are designed for a trusted LAN or private tailnet. Their current
+access model lets reachable users control the service; keep them off the public
+internet. Google Cast depends on the devices' receiver firmware; sound synthesis
+and stored mixes run locally. These are comfort sounds, not medical treatments.
+
+Module links default to the dashboard's hostname on ports 3210 (Home Reel) and
+3220 (Home Noise), or HTTPS ports 8443/8444 for a Tailscale hostname. Override
+`RYANOS_HOME_REEL_URL` and `RYANOS_HOME_NOISE_URL` in your private `.env` when
+using other addresses. Set `RYANOS_PIHOLE_URL` to show the optional Pi-hole link.
+These URLs are visible to dashboard users: do not include credentials or tokens.
+
 ## Screenshots
 
-The screenshots below show the running application. Views are cropped to keep
-private account details and unrelated personal items out of the public README.
-
-![Gym goal and long-term adherence report](./docs/screenshots/gym-adherence.jpg)
-
-*Gym tracking combines weekly completion targets with long-term adherence and
-PDF export.*
-
-![GLP-1 recurrence and intended completion dates](./docs/screenshots/glp1-recurrence.jpg)
-
-*Recurring reminders keep actual completions separate from the next intended
-date.*
+The screenshots below show the running application. Health-task completion
+history and private account details are excluded from these public views.
 
 ![Vocabulary dictionary](./docs/screenshots/vocabulary.jpg)
 
@@ -107,6 +144,13 @@ context.*
 *Shopping has its own workspace, separate from tasks and goals.*
 
 ## Architecture and Status
+
+The home dashboard also links to independently hosted companion apps. Wedding
+Photos follows the Home Reel and Home Noise pattern, with its own private
+service and no added RyanOS database tables. Set `RYANOS_WEDDING_GALLERY_URL`
+to its HTTPS Tailscale URL, or open RyanOS through Tailscale to derive the same
+hostname on port 8445. The gallery imports reviewed digiKam XMP tags and keeps
+photo storage on the home server; it is maintained in its own repository.
 
 RyanOS has a working web dashboard, Fastify API, PostgreSQL/Drizzle persistence,
 Graphile Worker jobs, and a native Android companion. The TypeScript workspace
@@ -162,6 +206,24 @@ promoted on login and are not demoted automatically if the env value changes.
 When RyanOS needs a human setup action, such as Codex login or a Telegram bot
 token, it should expose that through Admin integrations or setup status instead
 of failing silently or working around the missing connector.
+
+## Public Repository Safety
+
+Keep deployment values in ignored environment files. Never commit integration
+credentials, master keys, OAuth stores, database backups, camera footage, or
+browser session captures. Local `output/` and browser artifacts are excluded from
+Git and Docker build contexts. Public setup examples use placeholder addresses.
+
+Before publishing, install the standalone local [Gitleaks scanner](https://github.com/gitleaks/gitleaks)
+and run:
+
+```bash
+python3 scripts/check-public-repo.py
+```
+
+The check scans publishable working files and all locally fetched Git history;
+it does not upload repository contents to a scanning service. Review screenshot
+pixels separately for personal content.
 
 ## Local Secrets
 
@@ -229,7 +291,7 @@ back to direct host development, stop the services and run:
 pnpm install --force
 ```
 
-For direct host development, use Node `20.20.0` from `.node-version`, then run:
+For direct host development, use Node `24.24.0` from `.node-version`, then run:
 
 ```bash
 pnpm install

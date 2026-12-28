@@ -43,6 +43,10 @@ class RyanOsShoppingWidgetReceiver : AppWidgetProvider() {
 
       RyanOsWidgetActions.ACTION_SHOPPING_ROW -> {
         when (widgetAction) {
+          "open_item" -> context.startActivity(Intent(context, com.ryanos.android.MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(com.ryanos.android.MainActivity.EXTRA_INITIAL_SCREEN, "shopping")
+            .putExtra(com.ryanos.android.MainActivity.EXTRA_ITEM_ID, intent.getStringExtra(RyanOsWidgetActions.EXTRA_ITEM_ID)))
           RyanOsWidgetActions.ACTION_TOGGLE_SHOPPING_ITEM -> handleToggleShoppingItem(context, intent)
           else -> super.onReceive(context, intent)
         }

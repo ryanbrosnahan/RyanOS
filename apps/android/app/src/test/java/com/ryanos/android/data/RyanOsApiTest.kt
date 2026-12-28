@@ -9,23 +9,50 @@ import org.junit.Test
 
 class RyanOsApiTest {
   @Test
+  fun readsPhoneRemindersAndTagAnswers() {
+    val reminders = RyanOsApi.parseReminders(
+      """{"reminders":[{"key":"a:2026-12-28","itemId":"a","title":"Water the plants","date":"2026-12-28","at":"2026-12-28T15:00:00.000Z","repeats":true}]}"""
+    )
+    assertEquals(listOf(PhoneReminder("a:2026-12-28", "a", "Water the plants", "2026-12-28", "2026-12-28T15:00:00.000Z")), reminders)
+    assertEquals(Instant.parse("2026-12-28T15:00:00Z"), Instant.parse(reminders.single().at))
+    assertEquals(
+      TagTap("early", "a", "Water the plants", "2026-12-27"),
+      RyanOsApi.parseTagTap("""{"status":"early","itemId":"a","title":"Water the plants","date":"2026-12-27","repeats":true}""")
+    )
+  }
+
+  @Test
+  fun calendarOnlyOffersWritableDestinationsAndPreservesSelectedDate() {
+    val snapshot = RyanOsApi.parseCalendarSnapshot(
+      statusRawJson = """{"configured":true,"settings":{"enabled":true},"accounts":[{"calendars":[{"id":"writable","name":"Personal","writeEnabled":true},{"id":"readonly","name":"Shared","writeEnabled":false}]}]}""",
+      eventsRawJson = """{"events":[]}""",
+      planRawJson = """{"blocks":[],"plan":{"id":"plan-1","status":"draft"}}""",
+      date = "2026-11-09"
+    )
+    assertEquals(listOf(CalendarChoice("writable", "Personal")), snapshot.writableCalendars)
+    assertEquals("2026-11-09", snapshot.date)
+    assertEquals("plan-1", snapshot.planId)
+    assertTrue(snapshot.enabled)
+  }
+
+  @Test
   fun normalizesApiBaseUrlWithDefaultHttpsScheme() {
     assertEquals(
-      "https://ryan-lenovo-desktop.taile89fa5.ts.net/api",
-      normalizeApiBaseUrl(" ryan-lenovo-desktop.taile89fa5.ts.net/api/ ")
+      "https://your-server.example.ts.net/api",
+      normalizeApiBaseUrl(" your-server.example.ts.net/api/ ")
     )
     assertEquals(
-      "https://ryan-lenovo-desktop.taile89fa5.ts.net/api",
-      normalizeApiBaseUrl("https://ryan-lenovo-desktop.taile89fa5.ts.net/api/")
+      "https://your-server.example.ts.net/api",
+      normalizeApiBaseUrl("https://your-server.example.ts.net/api/")
     )
   }
 
   @Test
   fun derivesAndroidReleaseManifestUrlFromApiBaseUrl() {
     assertEquals(
-      "https://ryan-lenovo-desktop.taile89fa5.ts.net/downloads/android/manifest.json",
+      "https://your-server.example.ts.net/downloads/android/manifest.json",
       RyanOsApi.androidReleaseManifestUrl(
-        "https://ryan-lenovo-desktop.taile89fa5.ts.net/api"
+        "https://your-server.example.ts.net/api"
       )
     )
     assertEquals(
@@ -33,8 +60,8 @@ class RyanOsApiTest {
       RyanOsApi.androidReleaseManifestUrl("https://example.com/ryanos/api/")
     )
     assertEquals(
-      "https://ryan-lenovo-desktop.taile89fa5.ts.net/downloads/android/manifest.json",
-      RyanOsApi.androidReleaseManifestUrl("ryan-lenovo-desktop.taile89fa5.ts.net/api")
+      "https://your-server.example.ts.net/downloads/android/manifest.json",
+      RyanOsApi.androidReleaseManifestUrl("your-server.example.ts.net/api")
     )
   }
 
